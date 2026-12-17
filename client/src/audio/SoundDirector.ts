@@ -36,7 +36,6 @@ export class SoundDirector {
       const at = s.players.get(f.to ?? f.from)?.info;
       sfx(f.kind === 'gift' ? 'find' : `act.${f.kind}`, at ? { at } : {});
     });
-    s.on('patch', (i, p) => p.bath !== undefined && sfx(p.bath ? 'bath.in' : 'bath.out', { at: i }));
     s.on('delta', (d) => {
       switch (d.k) {
         case 'snow': return void (d.by === s.selfId ? sfx('snow.dig') : sfx('snow.dig', { vol: 0.25 }));
@@ -78,7 +77,7 @@ export class SoundDirector {
     if (ev.mode === 'official') return null;
     if (this.zone?.id === 'campfire' || this.zone?.id === 'mafia') return 'campfire';
     if (this.zone?.id === 'expo') return 'gallery';
-    if (this.zone?.id === 'spring') return 'calm';
+    if (this.zone?.id === 'rink') return 'calm';
     return 'village';
   }
   private update() {
@@ -90,7 +89,7 @@ export class SoundDirector {
     if (!me || inGame || this.store.endingOn) return sound().ambient(0, this.store.view?.g === 'mafia' ? 0.6 : 0);
     const near = (p: { x: number; y: number }, r: number) => Math.max(0, 1 - Math.hypot(me.x - p.x, me.y - p.y) / r);
     const fire2 = WORLD.places.find((p) => p.id === 'mafia')!;
-    sound().ambient(near(WORLD.spots.spring, 170), Math.max(near(WORLD.spots.campfire, 170), near(fire2, 170)));
+    sound().ambient(0, Math.max(near(WORLD.spots.campfire, 170), near(fire2, 170)));
   }
   destroy() {
     clearInterval(this.timer);

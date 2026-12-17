@@ -157,7 +157,7 @@ export class Room {
     const dt = Math.min(1, Math.max(0, (now - rec.lastMoveAt) / 1000));
     const allowed = MOVE_SPEED * dt * 1.6 + 14;
     const dist = Math.hypot(x - info.x, y - info.y);
-    if (dist > allowed || !this.canStand(x, y, info.bath)) {
+    if (dist > allowed || !this.canStand(x, y)) {
       rec.lastMoveAt = now;
       return { x: info.x, y: info.y };
     }
@@ -173,7 +173,7 @@ export class Room {
   }
 
   /** 하위 클래스에서 맵 충돌 규칙을 제공합니다 */
-  protected canStand(_x: number, _y: number, _bath: boolean): boolean {
+  protected canStand(_x: number, _y: number): boolean {
     return true;
   }
 

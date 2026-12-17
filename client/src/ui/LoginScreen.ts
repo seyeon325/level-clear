@@ -1,11 +1,12 @@
 /** 접속 화면: 패스 번호 → 닉네임·학년·캐릭터 → 입장 */
-import { GRADE_TEXT_MAX, LOOK_COUNT, NICK_MAX, WORLD_W } from '../../../shared/constants';
+import { GRADE_TEXT_MAX, NICK_MAX, WORLD_W } from '../../../shared/constants';
 import { TREE } from '../../../shared/map';
 import type { Grade, JoinOk, Profile } from '../../../shared/protocol';
 import { BIG_TREE, buildProp } from '../game/art/props';
 import { bakeGround, bakeLight, LIGHT_SCALE, worldLights } from '../game/art/ground';
 import { buildTreeStar, paintOrnament, paintTreeLights } from '../game/textures';
 import { WORLD } from '../../../shared/map';
+import { LOOK_GROUPS, LOOKS, passLook } from '../game/art/characters';
 import { Network, Storage } from '../net/Network';
 import { CharacterPreview } from './CharacterPreview';
 import { btn, fill, h, logo } from './dom';
@@ -107,7 +108,9 @@ export function showLogin(parent: HTMLElement, net: Network, reason = ''): Promi
   return new Promise((resolve) => {
     const saved = Storage.profile;
     let grade: Grade | null = saved?.grade ?? null;
-    let look = saved?.look ?? Math.floor(Math.random() * LOOK_COUNT);
+    let look = saved?.look ?? 0;
+    /** 직접 고르기 전에는 패스 카드에 그려진 캐릭터를 따라감 */
+    let picked = !!saved;
     const bg = new VillageBackdrop();
 
     const no = h('input', { class: 'field', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 3, placeholder: '예) 12', autocomplete: 'off', 'aria-label': '플레이어 패스 번호' });
@@ -131,19 +134,41 @@ export function showLogin(parent: HTMLElement, net: Network, reason = ''): Promi
     drawGrade();
 
     const big = new CharacterPreview(look, 3, 'tour');
+    const bigName = h('span', { class: 'look-name' });
     const minis: CharacterPreview[] = [];
-    const grid = h('div', { class: 'look-grid', role: 'group', 'aria-label': '캐릭터' });
-    for (let i = 0; i < LOOK_COUNT; i++) {
-      const m = new CharacterPreview(i, 2, 'idle');
-      minis.push(m);
-      grid.append(
-        h('button', { type: 'button', class: i === look ? 'on' : '', 'aria-label': `캐릭터 ${i + 1}`, onclick: () => {
-          look = i;
-          big.set(i);
-          [...grid.children].forEach((c, k) => c.classList.toggle('on', k === i));
-        } }, m.canvas),
-      );
-    }
+    const cells: HTMLElement[] = [];
+    const pick = (i: number) => {
+      look = i;
+      big.set(i);
+      bigName.textContent = LOOKS[i].name;
+      cells.forEach((c, k) => (c.classList.toggle('on', k === i), c.setAttribute('aria-pressed', String(k === i))));
+    };
+    const grid = h(
+      'div',
+      { class: 'look-list', role: 'group', 'aria-label': '캐릭터' },
+      ...LOOK_GROUPS.map((g) =>
+        h(
+          'div',
+          {},
+          h('span', { class: 'look-group' }, g.name),
+          h(
+            'div',
+            { class: 'look-grid' },
+            ...Array.from({ length: g.to - g.from }, (_, k) => {
+              const i = g.from + k;
+              const m = new CharacterPreview(i, 2, 'idle');
+              minis.push(m);
+              return (cells[i] = h('button', { type: 'button', 'aria-label': LOOKS[i].name, onclick: () => ((picked = true), pick(i)) }, m.canvas));
+            }),
+          ),
+        ),
+      ),
+    );
+    pick(look);
+    no.addEventListener('input', () => {
+      const n = Number(no.value.replace(/\D/g, ''));
+      if (!picked && n) pick(passLook(n));
+    });
 
     const err = h('p', { class: 'err', role: 'alert' }, reason);
     const recover = h('input', { class: 'field', maxlength: 8, placeholder: '복구 코드', autocomplete: 'off', 'aria-label': '복구 코드' });
@@ -195,7 +220,7 @@ export function showLogin(parent: HTMLElement, net: Network, reason = ''): Promi
           h('div', { class: 'login-two' }, h('label', {}, h('span', {}, '패스 번호'), no), h('label', {}, h('span', {}, '닉네임'), nick)),
           h('div', {}, h('span', { class: 'lbl' }, '학년'), gradeRow),
           etc,
-          h('div', {}, h('span', { class: 'lbl' }, '캐릭터'), h('div', { class: 'look-pick' }, h('div', { class: 'look-big' }, big.canvas), grid)),
+          h('div', {}, h('span', { class: 'lbl' }, '캐릭터'), h('div', { class: 'look-pick' }, h('div', { class: 'look-big' }, big.canvas, bigName), grid)),
           recoverBox,
           err,
           go,

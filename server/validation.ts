@@ -41,7 +41,6 @@ export function parseAct(raw: unknown): ActRequest | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (r.t === 'eat') return { t: 'eat' };
-  if (r.t === 'bath') return { t: 'bath', on: !!r.on };
   if (r.t === 'stand') return { t: 'stand' };
   if (r.t === 'sit' && typeof r.seat === 'string' && WORLD.seats.some((x) => x.id === r.seat)) return { t: 'sit', seat: r.seat };
   return null;

@@ -109,7 +109,7 @@ export class DrawShow {
     const W = this.el.clientWidth;
     for (let i = 0; i < n; i++) {
       const left = i % 2 === 0;
-      this.bits.push({ x: left ? -10 : W + 10, y: this.el.clientHeight * (0.55 + Math.random() * 0.3), vx: (left ? 1 : -1) * (300 + Math.random() * 900), vy: -500 - Math.random() * 700, r: Math.random() * 6, vr: (Math.random() - 0.5) * 10, w: rank === 1 ? 14 : 11, c: CONF[rank][i % 4] });
+      this.bits.push({ x: left ? -10 : W + 10, y: this.el.clientHeight * (0.55 + Math.random() * 0.3), vx: (left ? 1 : -1) * (300 + Math.random() * 900), vy: -500 - Math.random() * 800, r: Math.random() * 6, vr: (Math.random() - 0.5) * 10, w: rank === 1 ? 14 : 11, c: CONF[rank][i % 4] });
     }
     if (rank === 1) setTimeout(() => this.store.ev.draw.phase === 'reveal' && this.bits.length < 400 && this.confetti(2), 900);
   }

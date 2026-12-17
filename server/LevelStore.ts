@@ -102,6 +102,7 @@ interface Data {
   mode: Mode;
   screen: ScreenView;
   roomsLocked: boolean;
+  bots: boolean;
   preReview: boolean;
   schedule: ScheduleRow[];
   ending: { auto: boolean; perMs: number; workMs: number };
@@ -115,7 +116,7 @@ function officialWorks(): WorkRec[] {
   return raw.works.map((w) => ({ ...w, hidden: false, inEnding: true }));
 }
 
-const ISSUED: [number, number] = [Number(process.env.PASS_FROM ?? 1), Number(process.env.PASS_TO ?? 70)];
+const ISSUED: [number, number] = [Number(process.env.PASS_FROM ?? 1), Number(process.env.PASS_TO ?? 80)];
 
 function fresh(): Data {
   return {
@@ -135,6 +136,7 @@ function fresh(): Data {
     mode: 'entry',
     screen: 'start',
     roomsLocked: false,
+    bots: true,
     preReview: false,
     schedule: DEFAULT_SCHEDULE.map((r) => ({ ...r })),
     ending: { auto: true, perMs: 3500, workMs: 4200 },

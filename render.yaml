@@ -21,7 +21,7 @@ services:
       - key: PASS_FROM
         value: 1
       - key: PASS_TO
-        value: 70
+        value: 80
       # 운영자 비밀번호: 값은 여기 적지 말고 Render 화면에서만 입력
       - key: ADMIN_PASSWORD
         sync: false

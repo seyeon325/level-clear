@@ -283,7 +283,7 @@ export function bakeSnowBase(): HTMLCanvasElement {
       const seam = y % 10 === 9 || (x + (row % 2) * 9) % 18 === 17;
       const n = hash2(bx, row, 4);
       pc.set(x, y, seam ? '#7f7668' : y % 10 === 0 ? '#b9ad9b' : n > 0.7 ? '#a69a88' : n > 0.35 ? '#aea291' : '#9d917f');
-      if (!seam && valueNoise(x, y, 26, 8) > 0.72 && hash2(x, y, 6) > 0.5) pc.set(x, y, '#c5cdd2');
+      if (!seam && valueNoise(x, y, 26, 8) > 0.72) pc.set(x, y, '#c5cdd2');
     }
   const c = pc.flush();
   const g = c.getContext('2d')!;
@@ -396,7 +396,7 @@ export function bakeDodge(): HTMLCanvasElement {
         const left = x < c.x + c.w / 2;
         const stripe = Math.floor((x - c.x) / 32) % 2;
         pc.set(x, y, left ? (stripe ? '#8d7a5d' : '#95816a') : stripe ? '#5f7590' : '#677d98');
-        if (hash2(x, y) > 0.985) pc.set(x, y, '#c9d4dd');
+        if (hash2(x >> 2, y >> 2, 3) > 0.93 && (x & 3) < 2 && (y & 3) === 0) pc.set(x, y, '#a89680');
       } else pc.set(x, y, snowColor(x + 300, y + 40));
     }
   const can = pc.flush();

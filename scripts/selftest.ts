@@ -71,6 +71,35 @@ const bye = (bs: Bot[]) =>
   });
 
 const tests: Record<string, () => Promise<void>> = {
+  async bots() {
+    const a = new Bot(next++);
+    const b = new Bot(next++);
+    await a.join();
+    await b.join();
+    ok((await a.lv({ op: 'create', game: 'omok', title: '봇 확인', max: 2, priv: false })).ok, '방 만들기');
+    ok((await a.lv({ op: 'bots', n: 5 })).ok && a.room!.members.filter((m) => m.bot).length === 1, '연습 봇은 빈자리까지만');
+    const full = await b.lv({ op: 'join', room: a.room!.id });
+    await sleep(200);
+    ok(full.ok && a.room!.members.length === 2 && !a.room!.members.some((m) => m.bot), '사람이 오면 봇이 자리를 비킴', full);
+    ok(!(await b.lv({ op: 'bots', n: 1 })).ok, '방장이 아니면 봇을 못 부름');
+    await b.lv({ op: 'leave' });
+    await a.lv({ op: 'leave' });
+    const [pt, co] = [a.pass.points, a.pass.coins];
+    ok((await a.lv({ op: 'practice', game: 'rps' })).ok, '혼자 연습 시작');
+    const t0 = Date.now();
+    while (a.room?.phase !== 'result' && Date.now() - t0 < 60_000) {
+      const v = a.view as { g: string; phase: string; myHand: number | null; banned: number | null } | null;
+      if (v?.g === 'rps' && v.phase === 'pick' && v.myHand === null) await a.ga({ t: 'hand', h: v.banned === 0 ? 1 : 0 });
+      await sleep(120);
+    }
+    await sleep(300);
+    ok(a.room?.phase === 'result' && a.pass.points === pt && a.pass.coins === co, '봇과 한 판은 포인트·코인 없음', [a.room?.phase, a.pass.points, a.pass.coins]);
+    const id = a.room!.id;
+    await a.lv({ op: 'leave' });
+    await sleep(300);
+    ok(!b.rooms.some((r) => r.id === id), '사람이 나가면 봇만 남은 방은 사라짐');
+    bye([a, b]);
+  },
   async pass() {
     const a = new Bot(next++);
     const r = await a.join();

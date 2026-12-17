@@ -1,3 +1,4 @@
+import { BRAND_PAL, LOGO } from '../game/art/brandData';
 /** DOM 헬퍼 + 픽셀 스타일 아이콘 */
 
 type Attrs = Record<string, string | number | boolean | undefined | ((e: Event) => void)>;
@@ -87,55 +88,24 @@ export function pixelImg(src: HTMLCanvasElement, scale = 3, cls = '') {
 }
 
 /** LEVEL CLEAR! 로고 — 5×7 도트 글자에 눈이 쌓인 간판 */
-const GLYPH: Record<string, string[]> = {
-  L: ['##...', '##...', '##...', '##...', '##...', '#####', '#####'],
-  E: ['#####', '#####', '##...', '####.', '##...', '#####', '#####'],
-  V: ['##.##', '##.##', '##.##', '##.##', '##.##', '.###.', '..#..'],
-  C: ['.####', '#####', '##...', '##...', '##...', '#####', '.####'],
-  A: ['.###.', '#####', '##.##', '##.##', '#####', '##.##', '##.##'],
-  R: ['####.', '#####', '##.##', '#####', '####.', '##.##', '##.##'],
-  '!': ['##', '##', '##', '##', '..', '##', '##'],
-};
 let logoBase: HTMLCanvasElement | null = null;
+/** 공식 로고(세로형) 원본 픽셀. 밤 배경에서도 읽히도록 짙은 테두리만 두름 */
 export function drawLogo(): HTMLCanvasElement {
   if (logoBase) return logoBase;
-  const U = 3;
-  const lineW = (t: string) => [...t].reduce((a, c) => a + GLYPH[c][0].length * U + U, -U);
-  const lines = ['LEVEL', 'CLEAR!'];
-  const W = Math.max(...lines.map(lineW)) + 10;
-  const H = 7 * U * 2 + 22;
+  const U = 2;
+  const PAD = 3;
   const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
+  c.width = 45 * U + PAD * 2;
+  c.height = 29 * U + PAD * 2 + 1;
   const g = c.getContext('2d')!;
-  const cells: { x: number; y: number; top: boolean; row: number }[] = [];
-  lines.forEach((t, li) => {
-    let x = Math.round((W - lineW(t)) / 2);
-    const y0 = 5 + li * (7 * U + 7);
-    for (const ch of t) {
-      const gl = GLYPH[ch];
-      gl.forEach((r, j) => {
-        for (let i = 0; i < r.length; i++) if (r[i] === '#') cells.push({ x: x + i * U, y: y0 + j * U, top: j === 0 || gl[j - 1][i] !== '#', row: j });
-      });
-      x += gl[0].length * U + U;
-    }
-  });
-  const put = (dx: number, dy: number, grow: number, col: string) => {
+  const each = (fn: (x: number, y: number, col: string) => void) =>
+    LOGO.slice(0, 29).forEach((r, y) => [...r].forEach((ch, x) => ch !== '.' && fn(PAD + x * U, PAD + y * U, BRAND_PAL[ch.charCodeAt(0) - 65])));
+  g.fillStyle = '#1c1838';
+  each((x, y) => g.fillRect(x - 2, y - 2, U + 4, U + 5));
+  each((x, y, col) => {
     g.fillStyle = col;
-    for (const k of cells) g.fillRect(k.x + dx - grow, k.y + dy - grow, U + grow * 2, U + grow * 2);
-  };
-  put(0, 3, 2, '#12161e');
-  put(0, 0, 2, '#12161e');
-  put(0, 2, 0, '#8a5c2c');
-  for (const k of cells) {
-    g.fillStyle = k.row < 2 ? '#f2d08e' : k.row < 5 ? '#e3b56c' : '#c98f45';
-    g.fillRect(k.x, k.y, U, U);
-    if (k.top) {
-      g.fillStyle = '#ffffff';
-      g.fillRect(k.x, k.y - 1, U, 2);
-      if ((k.x * 7 + k.y) % 5 === 0) g.fillRect(k.x, k.y + 1, 2, 1);
-    }
-  }
+    g.fillRect(x, y, U, U);
+  });
   return (logoBase = c);
 }
 export function logo(scale: number) {

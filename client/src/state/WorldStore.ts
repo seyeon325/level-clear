@@ -71,7 +71,7 @@ type StoreEvents = {
 
 const TICK_MS = 1000 / TICK_HZ;
 const EVENT0: EventState = {
-  mode: 'entry', screen: 'start', roomsLocked: false, online: 0, wishes: 0, schedule: DEFAULT_SCHEDULE, qaLive: null, vr: { games: [], queue: [], top: [] }, draw: DRAW_IDLE, ending: ENDING_OFF, workNotes: 0,
+  mode: 'entry', screen: 'start', roomsLocked: false, bots: true, online: 0, wishes: 0, schedule: DEFAULT_SCHEDULE, qaLive: null, vr: { games: [], queue: [], top: [] }, draw: DRAW_IDLE, ending: ENDING_OFF, workNotes: 0,
 };
 
 function upsert<T extends { id: number }>(list: T[], op: 'add' | 'upd' | 'del', v: T) {

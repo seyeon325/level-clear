@@ -24,10 +24,10 @@ export const NICK_MIN = 1;
 export const NICK_MAX = 10;
 
 /** 캐릭터 종류 수 */
-export const LOOK_COUNT = 12;
+export const LOOK_COUNT = 24;
 
-/** 온천 안에서의 이동 속도 배율 */
-export const BATH_SPEED = 0.5;
+/** 얼음 위 최고 속도 배율 (서버 허용치 1.6배 안쪽) */
+export const ICE_SPEED = 1.4;
 /** 음식을 먹는 데 걸리는 시간 */
 export const EAT_MS = 2200;
 /** 상호작용 버튼이 나타나는 거리 (px) */

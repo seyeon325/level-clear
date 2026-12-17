@@ -3,14 +3,10 @@ import { foodDef } from '../../../../shared/foods';
 import { WORLD, type Seat } from '../../../../shared/map';
 import type { Dir, FoodId, PlayerInfo } from '../../../../shared/protocol';
 import type { EmoteId, PoseId } from '../../../../shared/social';
-import { FRAME_H, FRAME_W, ORIGIN_Y, POSE_FRAMES } from '../art/characters';
+import { ORIGIN_Y, POSE_FRAMES } from '../art/characters';
 import { ensureCharacter } from '../textures';
 
 const DIR_KEY = ['d', 'u', 's', 's'] as const;
-/** 온천에서 보이는 부분 (머리+어깨) */
-const BATH_CROP_H = 17;
-/** 온천에 앉았을 때 아래로 내려가는 정도 */
-export const BATH_SINK = Math.round(FRAME_H * ORIGIN_Y) - BATH_CROP_H;
 const SEATS = new Map(WORLD.seats.map((s) => [s.id, s]));
 
 /** 손에 든 음식의 위치 (발 기준) — 방향별 */
@@ -40,7 +36,6 @@ export class Avatar {
   /** 게임 방에 들어가 마을에 없음 */
   gone = false;
   private foodImg: Phaser.GameObjects.Image | null = null;
-  private ripple: Phaser.GameObjects.Sprite | null = null;
   private emoteImg: Phaser.GameObjects.Image | null = null;
   /** 논리 좌표 (발 위치) */
   x: number;
@@ -61,7 +56,6 @@ export class Avatar {
   moving = false;
   away = false;
   food: FoodId | null = null;
-  bath = false;
   eating = false;
   seat: Seat | null = null;
   private eatingFood: FoodId | null = null;
@@ -90,7 +84,6 @@ export class Avatar {
     this.shadow = scene.add.image(this.x, this.y, 'shadow').setOrigin(0.5, 0.6).setDepth(-4000);
     this.sprite = scene.add.sprite(this.x, this.y, this.texKey, 'd0').setOrigin(0.5, ORIGIN_Y);
     this.setFood(info.food ?? null);
-    this.setBath(!!info.bath);
     this.setSeat(info.seat ?? null);
     this.playAnim(true);
     this.setAway(info.status === 'away');
@@ -105,7 +98,6 @@ export class Avatar {
   }
   /** 이름표 높이 보정 */
   get headLift() {
-    if (this.bath) return BATH_SINK;
     if (this.seat) return -SIT_LIFT[this.seat.kind] + 2 + this.rideY;
     return this.jumpY;
   }
@@ -151,7 +143,7 @@ export class Avatar {
       this.dir = seat.dir;
       this.moving = false;
       this.foodImg?.setVisible(false);
-    } else this.foodImg?.setVisible(!!this.food && !this.bath && !this.eating);
+    } else this.foodImg?.setVisible(!!this.food && !this.eating);
     this.animKey = '';
     this.playAnim();
   }
@@ -159,7 +151,7 @@ export class Avatar {
   // -------------------------------------------------------------- 포즈·이모티콘
 
   playPoseAnim(kind: PoseId) {
-    if (this.seat || this.bath) return;
+    if (this.seat) return;
     this.clearPose();
     const now = this.scene.time.now;
     this.poseKind = kind;
@@ -246,7 +238,7 @@ export class Avatar {
     }
     if (!this.foodImg) this.foodImg = this.scene.add.image(this.x, this.y, `food-${food}`).setOrigin(0.5, 1);
     else this.foodImg.setTexture(`food-${food}`);
-    this.foodImg.setCrop().setScale(1).setVisible(!this.bath && !this.seat);
+    this.foodImg.setCrop().setScale(1).setVisible(!this.seat);
   }
 
   playEat(food: FoodId) {
@@ -311,7 +303,7 @@ export class Avatar {
   /** 작은 이펙트 입자 */
   emit(kind: 'heart' | 'star' | 'sparkle' | 'steam' | 'crumb' | 'sweat' | 'drop', n: number) {
     const x0 = this.displayX;
-    const y0 = this.displayY - (this.bath ? 8 : 14) + this.headLift;
+    const y0 = this.displayY - 14 + this.headLift;
     for (let i = 0; i < n; i++) {
       const img = this.scene.add
         .image(x0 + (Math.random() - 0.5) * 10, y0 + (Math.random() - 0.5) * 4, kind)
@@ -333,29 +325,6 @@ export class Avatar {
         onComplete: () => img.destroy(),
       });
     }
-  }
-
-  // -------------------------------------------------------------- 온천
-
-  setBath(bath: boolean) {
-    if (bath === this.bath && (bath ? this.ripple : !this.ripple)) return;
-    this.bath = bath;
-    if (bath) {
-      this.sprite.setCrop(0, 0, FRAME_W, BATH_CROP_H);
-      this.ripple = this.scene.add.sprite(this.x, this.y, 'ripple', 0).setOrigin(0.5, 0.5).play('ripple');
-      this.shadow.setVisible(false);
-      this.foodImg?.setVisible(false);
-      this.clearPose();
-      this.emit('steam', 3);
-    } else {
-      this.sprite.setCrop();
-      this.ripple?.destroy();
-      this.ripple = null;
-      this.shadow.setVisible(true);
-      this.foodImg?.setVisible(!!this.food && !this.eating && !this.seat);
-    }
-    this.animKey = '';
-    this.playAnim();
   }
 
   popIn() {
@@ -404,15 +373,12 @@ export class Avatar {
     if (this.eating) {
       key = `${this.texKey}-chew`;
       flip = false;
-    } else if (this.bath && !this.moving) {
-      key = `${this.texKey}-relax`;
-      flip = false;
     } else key = `${this.texKey}-${this.moving ? 'walk' : 'idle'}-${DIR_KEY[this.dir]}`;
     this.sprite.setFlipX(flip);
     if (key === this.animKey && !force) return;
     this.animKey = key;
     this.sprite.play(key);
-    if (randomStart && !this.moving && !this.bath) this.sprite.anims.setProgress(Math.random());
+    if (randomStart && !this.moving) this.sprite.anims.setProgress(Math.random());
   }
 
   /** 스프라이트 위치/깊이 반영 (매 프레임) */
@@ -447,7 +413,7 @@ export class Avatar {
         this.playAnim(false, true);
       }
       if (this.exprFrame) {
-        if (now < this.exprUntil && !this.moving && !this.bath && !this.seat) {
+        if (now < this.exprUntil && !this.moving && !this.seat) {
           this.sprite.anims.pause();
           this.sprite.setFrame(this.exprFrame).setFlipX(false);
         } else {
@@ -466,8 +432,7 @@ export class Avatar {
 
     const back = this.seat?.kind === 'log' && this.seat.dir === 1;
     const sitLift = this.seat ? (back ? SIT_LIFT_BACK : SIT_LIFT[this.seat.kind]) : 0;
-    const sink = this.bath ? BATH_SINK : 0;
-    this.sprite.setPosition(dx, dy + sink - sitLift + this.rideY + this.jumpY + lift);
+    this.sprite.setPosition(dx, dy - sitLift + this.rideY + this.jumpY + lift);
     if (!this.script) {
       this.sprite.setRotation(this.rideRot);
       if (this.seat && this.rideScale !== 1) this.sprite.setScale(this.rideScale);
@@ -486,7 +451,6 @@ export class Avatar {
       const st = this.scene.add.image(dx + ox, dy + oy - 11, 'steam').setScale(0.28).setAlpha(0.6).setDepth(8700);
       this.scene.tweens.add({ targets: st, y: st.y - 9, alpha: 0, scale: 0.6, duration: 1100, onComplete: () => st.destroy() });
     }
-    if (this.ripple) this.ripple.setPosition(dx, dy - 1).setDepth(dy + 0.7);
     if (this.emoteImg) this.emoteImg.setPosition(dx, dy - 24 + this.headLift - (this.seat ? sitLift : 0));
     if (this.foodImg && this.foodImg.visible) {
       if (this.eating) {
@@ -504,10 +468,9 @@ export class Avatar {
     if (this.gone === v) return;
     this.gone = v;
     this.sprite.setVisible(!v);
-    this.shadow.setVisible(!v && !this.bath);
-    this.ripple?.setVisible(!v);
+    this.shadow.setVisible(!v);
     this.emoteImg?.setVisible(!v);
-    this.foodImg?.setVisible(!v && !!this.food && !this.bath && !this.eating && !this.seat);
+    this.foodImg?.setVisible(!v && !!this.food && !this.eating && !this.seat);
   }
 
   destroy() {
@@ -516,7 +479,6 @@ export class Avatar {
     this.sprite.destroy();
     this.shadow.destroy();
     this.foodImg?.destroy();
-    this.ripple?.destroy();
     this.emoteImg?.destroy();
   }
 }

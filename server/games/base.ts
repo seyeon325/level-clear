@@ -68,6 +68,9 @@ export abstract class Engine {
   get arena() {
     return false;
   }
+  gridOk(_id: number, _x: number, _y: number) {
+    return true;
+  }
   has(id: number) {
     return this.players.has(id);
   }
@@ -112,6 +115,13 @@ export abstract class ArenaEngine extends Engine {
     return true;
   }
   protected abstract grid(): CollisionGrid;
+  /** 연습 봇이 자기 위치를 읽을 때만 사용 */
+  pos(id: number) {
+    return this.mv.get(id) ?? null;
+  }
+  gridOk(id: number, x: number, y: number) {
+    return this.canStand(id, x, y);
+  }
   protected speed(_id: number) {
     return MOVE_SPEED * 1.25;
   }

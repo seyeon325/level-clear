@@ -158,7 +158,7 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
         h('div', { class: 'ad-nums' }, ...([['지금 접속', e.online], ['등록 패스', info.passes.length], ['경품 자격', info.passes.filter((p) => p.eligible && !p.excluded).length], ['축하 메시지', info.wishes.length], ['작품 방명록', info.workNotes.length], ['게임 중인 방', playing().length]] as [string, number][]).map(([k, v]) => h('div', {}, h('b', {}, String(v)), k))),
         h('h2', {}, '공지'), row(text, b('보내기', send, 'main')),
         h('h2', {}, '게임 방'),
-        row(h('span', {}, e.roomsLocked ? '새 게임 시작이 잠겨 있어요.' : '새 게임을 시작할 수 있어요.'), b(e.roomsLocked ? '잠금 풀기' : '새 게임 잠그기', () => run({ op: 'lockRooms', v: !e.roomsLocked })), b('모든 방 닫기', () => ask(`방 ${info.rooms.length}개를 모두 닫고 참가자를 마을로 돌려보낼까요?\n진행 중인 게임 ${playing().length}개는 결과 없이 끝나요.`) && run({ op: 'closeAll' }, '모든 방을 닫았어요'), 'warn')),
+        row(h('span', {}, e.roomsLocked ? '새 게임 시작이 잠겨 있어요.' : '새 게임을 시작할 수 있어요.'), b(e.roomsLocked ? '잠금 풀기' : '새 게임 잠그기', () => run({ op: 'lockRooms', v: !e.roomsLocked })), b(e.bots ? '연습 봇 끄기' : '연습 봇 켜기', () => run({ op: 'botsOn', v: !e.bots }, e.bots ? '연습 봇을 껐어요' : '연습 봇을 켰어요')), b('모든 방 닫기', () => ask(`방 ${info.rooms.length}개를 모두 닫고 참가자를 마을로 돌려보낼까요?\n진행 중인 게임 ${playing().length}개는 결과 없이 끝나요.`) && run({ op: 'closeAll' }, '모든 방을 닫았어요'), 'warn')),
         h('h2', {}, '시간표'), sched,
       ];
     },

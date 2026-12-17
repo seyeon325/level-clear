@@ -4,6 +4,8 @@
  */
 import type { PropKind } from '../../../../shared/map';
 import { buildFood } from './foods';
+import { BRAND_PAL, LOGO } from './brandData';
+import { kitFrame } from './characters';
 import { P } from './palette';
 import { drawPixelText, hash2, measurePixelText, mix, PixelCanvas, PIXEL_FONT, PIXEL_FONT_BOLD } from './pixel';
 
@@ -186,14 +188,14 @@ function snowCap(pc: PixelCanvas, x0: number, x1: number, y: number, seed: numbe
 function sign(label: string): PixelCanvas {
   const tw = measurePixelText(label, PIXEL_FONT);
   const w = Math.max(30, tw + 12);
-  const pc = new PixelCanvas(w + 2, 32);
+  const pc = new PixelCanvas(w + 2, 36);
   const cx = Math.floor((w + 2) / 2);
-  pc.rect(cx - 1, 17, 3, 14, P.woodDeep);
-  pc.vline(cx - 1, 17, 30, P.woodDark);
-  pc.rect(1, 3, w, 15, P.woodDark);
-  pc.hline(1, w, 17, P.woodDeep);
-  pc.hline(1, w, 10, '#74502f');
-  drawPixelText(pc, label, cx, 4, P.cream, { shadow: P.woodDeep });
+  pc.rect(cx - 1, 21, 3, 14, P.woodDeep);
+  pc.vline(cx - 1, 21, 34, P.woodDark);
+  pc.rect(1, 3, w, 19, '#4a3220');
+  pc.hline(1, w, 21, '#33210f');
+  pc.vline(1, 3, 21, P.woodDark);
+  drawPixelText(pc, label, cx, 7, '#fff3d6');
   snowCap(pc, 1, w, 2, label.length, 2);
   pc.outline(OUT);
   return pc;
@@ -637,17 +639,84 @@ function expoBuilding(): PixelCanvas {
   pc.outline(OUT);
   return pc;
 }
-/** 공식 픽토그램을 그대로 줄여 만든 조형물 */
-function rpsObj(label: string): PixelCanvas {
-  const pc = new PixelCanvas(26, 46);
-  const ok = stampImage(pc, `i-${label}`, 2, 2, 22, 29);
-  if (!ok) drawPixelText(pc, label === 'scissors' ? '가위' : label === 'rock' ? '바위' : '보', 13, 16, P.expo);
-  pc.rect(4, 31, 18, 11, '#f4f6f7');
-  pc.rect(4, 31, 18, 2, '#ffffff');
-  pc.vline(21, 31, 41, '#c3cacf');
-  pc.rect(4, 38, 18, 2, P.expo);
-  pc.rect(2, 42, 22, 2, '#d3d9dd');
+/** 석고로 빚은 듯한 손 (24×30) — 전시의 가위·바위·보 조형물 */
+export function plasterHand(kind: string): PixelCanvas {
+  const pc = new PixelCanvas(26, 31);
+  const A = '#ffffff';
+  const B = '#e4ebf0';
+  const C = '#b7c6d3';
+  const D = '#7c90a5';
+  const block = (x: number, y: number, w: number, hh: number) => {
+    for (let j = 0; j < hh; j++)
+      for (let i = 0; i < w; i++) {
+        if ((i === 0 || i === w - 1) && (j === 0 || j === hh - 1)) continue;
+        pc.set(x + i, y + j, i <= 1 || j === 0 ? A : i >= w - 2 || j >= hh - 2 ? C : B);
+      }
+  };
+  // 손가락 하나: 끝이 둥글고 마디에 그늘
+  const finger = (x: number, y: number, hh: number, lean = 0) => {
+    for (let j = 0; j < hh; j++) {
+      const o = Math.round(((hh - j) / hh) * lean);
+      for (let i = 0; i < 4; i++) if (!(j === 0 && (i === 0 || i === 3))) pc.set(x + i + o, y + j, i === 0 ? A : i === 3 ? C : B);
+    }
+    const k = Math.round((hh - hh * 0.45) / hh * lean);
+    pc.hline(x + 1 + k, x + 2 + k, y + Math.round(hh * 0.45), C);
+  };
+  const wrist = () => {
+    block(9, 22, 9, 9);
+    pc.rect(8, 26, 11, 3, P.expo);
+    pc.hline(8, 18, 28, '#0086b5');
+  };
+  wrist();
+  if (kind === 'rock') {
+    block(4, 8, 18, 16);
+    for (const x of [8, 13, 17]) pc.vline(x, 8, 14, D);
+    for (const x of [4, 9, 14, 18]) pc.hline(x + 1, x + 2, 9, A);
+    pc.hline(5, 20, 15, C);
+    block(5, 15, 12, 5);
+    pc.hline(6, 16, 20, D);
+    pc.vline(17, 16, 19, D);
+    pc.rect(13, 16, 2, 2, A);
+  } else if (kind === 'scissors') {
+    finger(8, 1, 14, -4);
+    finger(13, 1, 14, 4);
+    block(5, 12, 16, 12);
+    pc.vline(12, 12, 14, D);
+    for (const x of [13, 17]) {
+      block(x, 14, 4, 6);
+      pc.hline(x, x + 3, 20, D);
+    }
+    block(5, 16, 10, 4);
+    pc.hline(6, 13, 20, D);
+    pc.set(12, 17, A);
+  } else {
+    finger(4, 5, 13, -1);
+    finger(9, 1, 16);
+    finger(14, 2, 15);
+    finger(19, 6, 12, 1);
+    block(4, 14, 18, 10);
+    for (const x of [8, 13, 18]) pc.vline(x, 13, 15, D);
+    // 엄지
+    for (let j = 0; j < 8; j++) pc.rect(Math.round(j * 0.5), 14 + j, 4, 1, j < 2 ? A : B);
+    pc.line(8, 18, 12, 21, C);
+    pc.line(13, 17, 18, 19, C);
+  }
   pc.outline(OUT);
+  return pc;
+}
+/** 좌대 위의 손 조형물 */
+function rpsObj(label: string): PixelCanvas {
+  const pc = new PixelCanvas(30, 50);
+  pc.rect(2, 46, 26, 3, '#8d9bab');
+  pc.rect(4, 31, 22, 15, '#dbe3e9');
+  pc.rect(4, 31, 3, 15, '#f3f6f8');
+  pc.rect(21, 31, 5, 15, '#a9b8c6');
+  pc.rect(2, 29, 26, 4, '#f3f6f8');
+  pc.hline(2, 27, 32, '#a9b8c6');
+  pc.rect(9, 37, 11, 5, '#2c3a4e');
+  pc.hline(11, 17, 39, P.expo);
+  pc.outline(OUT);
+  pc.blit(plasterHand(label), 2, 0);
   return pc;
 }
 function rpsTable(): PixelCanvas {
@@ -655,9 +724,18 @@ function rpsTable(): PixelCanvas {
   pc.rect(17, 12, 6, 13, '#c3cacf');
   pc.rect(12, 24, 16, 2, '#8b949b');
   pc.ellipse(20, 9, 18, 7.5, (_dx, dy) => (dy > 0.6 ? P.expo : '#ffffff'));
-  stampImage(pc, 'i-scissors', 5, 3, 9, 10);
-  stampImage(pc, 'i-rock', 15, 4, 11, 8);
-  stampImage(pc, 'i-paper', 26, 4, 10, 8);
+  // 가위·바위·보 카드 세 장
+  [[7, '#ff7ac6'], [17, '#c6f53f'], [27, '#3c6bff']].forEach(([x, c], i) => {
+    pc.rect(x as number, 4, 7, 8, '#1c1838');
+    pc.rect((x as number) + 1, 5, 5, 6, c as string);
+    const k = (x as number) + 2;
+    if (i === 0) {
+      pc.vline(k, 6, 7, '#1c1838');
+      pc.vline(k + 2, 6, 7, '#1c1838');
+      pc.rect(k, 8, 3, 2, '#1c1838');
+    } else if (i === 1) pc.rect(k, 7, 3, 3, '#1c1838');
+    else pc.rect(k, 6, 3, 4, '#1c1838');
+  });
   pc.outline(OUT);
   return pc;
 }
@@ -702,23 +780,41 @@ export function snowman(): PixelCanvas {
   return pc;
 }
 function photoWall(): PixelCanvas {
-  const W = 136;
-  const pc = new PixelCanvas(W, 60);
-  pc.rect(6, 4, 4, 54, P.woodDark);
-  pc.rect(W - 10, 4, 4, 54, P.woodDark);
-  for (let y = 4; y < 52; y++)
-    for (let x = 8; x < W - 8; x++) {
-      const n = hash2(x >> 1, y >> 1, 12);
-      pc.set(x, y, n > 0.72 ? P.pineLight : n > 0.35 ? P.pine : P.pineDark);
-    }
-  // 전구
-  for (let x = 12; x < W - 10; x += 7) {
-    const y = 8 + Math.round(Math.sin(x * 0.22) * 3);
-    pc.rect(x, y, 2, 2, x % 3 ? P.glow : P.glowLight);
+  const W = 156;
+  const pc = new PixelCanvas(W, 70);
+  // 기둥과 판
+  for (const x of [5, W - 10]) {
+    pc.rect(x, 6, 5, 62, P.wood);
+    pc.vline(x, 6, 67, P.woodLight);
+    pc.vline(x + 4, 6, 67, P.woodDeep);
   }
-  drawPixelText(pc, 'LEVEL CLEAR!', W / 2, 18, P.glowLight, { font: PIXEL_FONT_BOLD, shadow: P.pineDeep });
-  drawPixelText(pc, '2026 AR·VR MEDIA DESIGN', W / 2, 33, P.cream, { shadow: P.pineDeep });
-  snowCap(pc, 6, W - 7, 3, 21, 3);
+  pc.rect(8, 6, W - 16, 54, P.woodDark);
+  pc.hline(8, W - 9, 6, P.woodLight);
+  pc.hline(8, W - 9, 59, P.woodDeep);
+  pc.rect(11, 9, W - 22, 48, '#1c1838');
+  // 별과 눈 언덕
+  for (const [x, y] of [[17, 13], [26, 24], [20, 33], [134, 14], [141, 27], [128, 35], [78, 32], [52, 31], [106, 30]]) pc.set(x, y, '#8f93c4');
+  for (let x = 11; x < W - 11; x++) {
+    const t = 51 - Math.round(2 + 2 * Math.sin(x * 0.09) + 1.4 * Math.sin(x * 0.21 + 1));
+    for (let y = t; y < 57; y++) pc.set(x, y, y === t ? '#ffffff' : y < t + 3 ? P.snowLight : P.snow);
+  }
+  // 공식 로고 한 줄: LEVEL + CLEAR!
+  const put = (from: number, x0: number) => {
+    for (let r = 0; r < 10; r++) for (let c = 0; c < 45; c++) if (LOGO[from + r][c] !== '.') pc.set(x0 + c, 14 + r, BRAND_PAL[LOGO[from + r].charCodeAt(c) - 65]);
+  };
+  put(0, 32);
+  put(13, 77);
+  [2, 5, 9, 11].forEach((c, i) => pc.rect(33 + i * 23, 27, 20, 2, BRAND_PAL[c]));
+  // 공식 캐릭터 4종이 글자 양옆에
+  [14, 33].forEach((x, i) => pc.blit(kitFrame(i, 'front_idle', 0), x - 2, 30));
+  [W - 50, W - 31].forEach((x, i) => pc.blit(kitFrame(i + 2, 'front_idle', 0), x - 2, 30));
+  drawPixelText(pc, '종강총회', W / 2, 33, P.cream);
+  // 전구 줄
+  for (let x = 14; x < W - 12; x += 9) {
+    const y = 8 + (Math.floor(x / 9) % 2);
+    pc.rect(x, y, 2, 2, Math.floor(x / 9) % 2 ? P.glow : P.glowLight);
+  }
+  snowCap(pc, 5, W - 6, 4, 21, 3);
   pc.outline(OUT);
   return pc;
 }
@@ -830,13 +926,16 @@ export function buildFlameSheet() {
 export function buildGlow(size = 64, color = '255,214,140'): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = c.height = size;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, `rgba(${color},0.9)`);
-  g.addColorStop(0.45, `rgba(${color},0.35)`);
-  g.addColorStop(1, `rgba(${color},0)`);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
+  const g = c.getContext('2d')!;
+  // 2px 블록으로 끊은 네 겹의 동그라미
+  for (let y = 0; y < size; y += 2)
+    for (let x = 0; x < size; x += 2) {
+      const d = Math.hypot(x + 1 - size / 2, y + 1 - size / 2) / (size / 2);
+      const a = d < 0.2 ? 0.8 : d < 0.42 ? 0.42 : d < 0.68 ? 0.2 : d < 0.96 ? 0.08 : 0;
+      if (!a) continue;
+      g.fillStyle = `rgba(${color},${a})`;
+      g.fillRect(x, y, 2, 2);
+    }
   return c;
 }
 
@@ -897,96 +996,114 @@ function lamp(): PixelCanvas {
   return pc;
 }
 
-const CAPY = '#b88457';
-const CAPY_D = '#956645';
-const CAPY_L = '#d3a37a';
+// ------------------------------------------------------------------ 링크 · 크리스마스 장식
 
-/** 온천에 몸을 담근 카피바라 (3프레임: 눈 뜸 / 반쯤 / 감음) */
-export function capyBathSheet(): { canvas: HTMLCanvasElement; w: number; h: number; count: number } {
-  const w = 30;
-  const h = 20;
-  const sheet = new PixelCanvas(w * 3, h);
-  for (let f = 0; f < 3; f++) {
-    const pc = new PixelCanvas(w, h);
-    // 등 (물 위로 나온 부분)
-    pc.ellipse(18, 15, 9, 4.5, (dx, dy) => (dy > 0.55 ? null : dx + dy > 0.4 ? CAPY_D : CAPY));
-    // 머리
-    for (let y = 5; y <= 15; y++)
-      for (let x = 3; x <= 14; x++) {
-        const rx = x < 6 ? (6 - x) / 3 : 0;
-        const ry = y < 7 ? (7 - y) / 2 : 0;
-        if (rx * rx + ry * ry > 1) continue;
-        pc.set(x, y, y > 11 ? CAPY_D : x < 6 ? CAPY_L : CAPY);
-      }
-    // 코
-    pc.rect(3, 9, 3, 3, '#5a3a2c');
-    pc.set(3, 9, '#7a5240');
-    // 귀
-    pc.rect(12, 4, 2, 2, CAPY_D);
-    // 눈
-    if (f === 0) {
-      pc.set(9, 8, '#2b2032');
-      pc.set(9, 9, '#2b2032');
-    } else if (f === 1) {
-      pc.hline(8, 9, 9, '#2b2032');
-    } else {
-      pc.set(8, 9, '#2b2032');
-      pc.set(9, 10, '#2b2032');
-      pc.set(10, 9, '#2b2032');
-    }
-    pc.set(8, 11, '#ff9f9a');
-    // 유자
-    pc.circle(16, 3.5, 2.6, (dx, dy) => (dx + dy > 0.5 ? '#f09a3a' : '#ffb84d'));
-    pc.set(16, 1, P.greenDark);
-    pc.set(17, 0, P.green);
-    pc.outline(OUT);
-    // 수면선
-    for (let x = 6; x <= 28; x++) if (pc.opaque(x, 15)) pc.set(x, 16, '#e9fbf7');
-    sheet.blit(pc, f * w, 0);
-  }
-  return { canvas: sheet.flush(), w, h, count: 3 };
-}
-
-/** 온천가에 누워 쉬는 카피바라 (2프레임: 눈 뜸/감음) */
-export function capyRestSheet(): { canvas: HTMLCanvasElement; w: number; h: number; count: number } {
-  const w = 30;
-  const h = 20;
-  const sheet = new PixelCanvas(w * 2, h);
+/** 링크를 도는 꼬마 펭귄 (2프레임, 왼쪽 보기) */
+export function buildPenguinSheet() {
+  const w = 18;
+  const h = 18;
+  const pc = new PixelCanvas(w * 2, h);
   for (let f = 0; f < 2; f++) {
-    const pc = new PixelCanvas(w, h);
-    pc.ellipse(17, 12, 10, 5.6, (dx, dy) => (dy > 0.5 ? CAPY_D : dx + dy < -0.6 ? CAPY_L : CAPY));
-    pc.rect(9, 16, 3, 2, CAPY_D);
-    pc.rect(21, 16, 3, 2, CAPY_D);
-    // 머리
-    pc.ellipse(7, 10, 5.2, 4.2, (dx) => (dx < -0.4 ? CAPY_L : CAPY));
-    pc.rect(2, 9, 3, 3, '#5a3a2c');
-    pc.rect(9, 5, 2, 2, CAPY_D);
-    if (f === 0) {
-      pc.set(7, 8, '#2b2032');
-      pc.set(7, 9, '#2b2032');
-    } else {
-      pc.hline(6, 8, 9, '#2b2032');
-    }
-    // 머리 위 수건
-    pc.rect(5, 4, 6, 2, '#ffffff');
-    pc.set(10, 4, '#cfe9f5');
-    pc.set(11, 5, '#ffffff');
-    pc.outline(OUT);
-    sheet.blit(pc, f * w, 0);
+    const one = new PixelCanvas(w, h);
+    one.ellipse(9, 10, 5, 6, '#2f3c52');
+    one.ellipse(7.5, 11, 3.2, 4.4, '#f1f4f5');
+    one.circle(8.5, 5, 4, '#2f3c52');
+    one.rect(5, 4, 4, 3, '#f1f4f5');
+    one.set(6, 5, '#1d2430');
+    one.rect(3, 6, 3, 1, '#e09a3e');
+    one.rect(4, 8, 9, 2, '#b5403a');
+    one.rect(11, 9 + f, 3, 2, '#b5403a');
+    one.line(12, 9, 14, f ? 7 : 12, '#232f43');
+    one.rect(f ? 4 : 6, 16, 4, 1, '#e09a3e');
+    one.rect(f ? 10 : 9, 16, 4, 1, '#e09a3e');
+    one.outline(OUT);
+    pc.blit(one, f * w, 0);
   }
-  return { canvas: sheet.flush(), w, h, count: 2 };
+  return { canvas: pc.flush(), w, h, count: 2 };
 }
-
-function bucket(): PixelCanvas {
-  const pc = new PixelCanvas(14, 14);
-  pc.rect(2, 5, 10, 8, P.woodLight);
-  for (const x of [4, 7, 10]) pc.vline(x, 5, 12, P.wood);
-  pc.hline(2, 11, 7, P.slate);
-  pc.hline(2, 11, 11, P.slate);
-  pc.ellipse(7, 5, 5, 1.6, P.woodDark);
-  // 수건
-  pc.rect(4, 2, 7, 3, '#ffffff');
-  pc.hline(4, 10, 4, '#cfe9f5');
+function candyCane(): PixelCanvas {
+  const pc = new PixelCanvas(18, 34);
+  const put = (x: number, y: number, k: number) => {
+    const red = Math.floor(k / 4) % 2;
+    pc.set(x, y, red ? '#d4655f' : '#ffffff');
+    pc.set(x + 1, y, red ? '#b5403a' : '#f1ece2');
+    pc.set(x + 2, y, red ? '#b5403a' : '#f1ece2');
+    pc.set(x + 3, y, red ? '#86302d' : '#bbcbd5');
+  };
+  for (let y = 9; y < 31; y++) for (let i = 0; i < 4; i++) {
+    const red = Math.floor((y + i) / 4) % 2;
+    pc.set(3 + i, y, red ? ['#d4655f', '#b5403a', '#b5403a', '#86302d'][i] : ['#ffffff', '#f1ece2', '#f1ece2', '#bbcbd5'][i]);
+  }
+  for (let a = 0; a <= 26; a++) {
+    const t = Math.PI + (a / 26) * Math.PI;
+    put(Math.round(7.5 + Math.cos(t) * 4.5), Math.round(8 + Math.sin(t) * 5), 8 + a * 0.7);
+  }
+  for (let y = 8; y < 12; y++) put(12, y, 26 + y);
+  // 리본
+  pc.rect(1, 15, 3, 3, '#3f6b52');
+  pc.rect(6, 15, 3, 3, '#3f6b52');
+  pc.rect(4, 15, 2, 3, '#5b9073');
+  pc.ellipse(5, 31, 6, 2, (_x, dy) => (dy > 0.3 ? P.snowDark : '#ffffff'));
+  pc.outline(OUT);
+  return pc;
+}
+/** 선물을 실은 썰매 */
+function sleigh(): PixelCanvas {
+  const pc = new PixelCanvas(48, 36);
+  // 선물
+  for (const [x, y, w, hh, c, r] of [[14, 6, 10, 11, '#4a6f95', '#e3b457'], [24, 3, 11, 14, '#3f6b52', '#f1ece2'], [33, 9, 8, 9, '#c9a04f', '#b5403a']] as const) {
+    pc.rect(x, y, w, hh, c);
+    pc.vline(x, y, y + hh - 1, mix(c, '#ffffff', 0.25));
+    pc.vline(x + w - 1, y, y + hh - 1, mix(c, '#1d2430', 0.3));
+    pc.rect(x + (w >> 1) - 1, y, 2, hh, r);
+    pc.rect(x + (w >> 1) - 3, y - 2, 2, 2, r);
+    pc.rect(x + (w >> 1) + 1, y - 2, 2, 2, r);
+  }
+  // 몸체
+  for (let y = 0; y < 13; y++) {
+    const l = y < 4 ? 8 - (3 - y) : 8 + Math.floor((y - 4) / 3);
+    const r = 43 - Math.floor(y / 4);
+    for (let x = l; x <= r; x++) pc.set(x, 14 + y, y < 2 ? '#e3b457' : y > 10 ? '#86302d' : x < l + 2 ? '#d4655f' : '#b5403a');
+  }
+  pc.rect(40, 8, 4, 8, '#b5403a');
+  pc.hline(40, 43, 8, '#e3b457');
+  for (let x = 14; x < 38; x += 6) {
+    pc.set(x, 20, '#e3b457');
+    pc.set(x + 1, 21, '#e3b457');
+    pc.set(x - 1, 21, '#e3b457');
+    pc.set(x, 22, '#e3b457');
+  }
+  // 날
+  pc.rect(15, 27, 2, 4, P.woodDark);
+  pc.rect(34, 27, 2, 4, P.woodDark);
+  pc.rect(6, 31, 37, 2, '#e3b457');
+  pc.hline(6, 42, 32, '#a27835');
+  pc.rect(3, 26, 2, 4, '#e3b457');
+  pc.rect(4, 29, 3, 2, '#e3b457');
+  pc.rect(3, 24, 4, 2, '#e3b457');
+  pc.outline(OUT);
+  return pc;
+}
+/** 스케이트 대여대 */
+function skates(): PixelCanvas {
+  const pc = new PixelCanvas(36, 30);
+  for (const x of [3, 30]) pc.rect(x, 8, 3, 20, P.woodDark);
+  for (const y of [13, 23]) {
+    pc.rect(2, y, 32, 3, P.wood);
+    pc.hline(2, 33, y, P.woodLight);
+    pc.hline(2, 33, y + 2, P.woodDeep);
+  }
+  const boot = (x: number, y: number, c: string) => {
+    pc.rect(x, y, 3, 5, c);
+    pc.rect(x, y + 3, 5, 2, c);
+    pc.hline(x, x + 2, y, '#ffffff');
+    pc.hline(x - 1, x + 5, y + 6, '#cfdbe4');
+    pc.set(x + 1, y + 5, '#7d90a5');
+    pc.set(x + 4, y + 5, '#7d90a5');
+  };
+  [[6, '#e8dfcf'], [14, '#b5403a'], [22, '#4a6f95']].forEach(([x, c]) => boot(x as number, 6, c as string));
+  [[6, '#3f6b52'], [14, '#e8dfcf'], [22, '#b5403a']].forEach(([x, c]) => boot(x as number, 16, c as string));
+  snowCap(pc, 2, 33, 4, 8, 2);
   pc.outline(OUT);
   return pc;
 }
@@ -1008,15 +1125,9 @@ export function buildProp(kind: PropKind, label?: string): PropArt {
   const key = propTextureKey(kind, label);
   const hit = cache.get(key);
   if (hit) return hit;
-  if (kind === 'capyBath' || kind === 'capyRest') {
-    const sh = kind === 'capyBath' ? capyBathSheet() : capyRestSheet();
-    const art = { canvas: sh.canvas, frames: { w: sh.w, h: sh.h, count: sh.count } };
-    cache.set(key, art);
-    return art;
-  }
-  const make: Record<Exclude<PropKind, 'capyBath' | 'capyRest'>, () => PixelCanvas> = {
+  const make: Record<PropKind, () => PixelCanvas> = {
     pine: () => pine(34, 13, 11), pineTall: () => pine(48, 15, 23), pineSmall: () => pine(24, 9, 37), bush, lamp, bench, sign: () => sign(label ?? ''), campfire: campfireBase, log, tent, lantern,
-    banner: bannerArt, door: () => new PixelCanvas(2, 2), foodtruck: foodTruck, bunting, picnic, bucket, bigTree, house: () => house(label!), stall: () => stall(label!), gifts, snowman, photoWall,
+    banner: bannerArt, door: () => new PixelCanvas(2, 2), foodtruck: foodTruck, bunting, picnic, candyCane, sleigh, skates, bigTree, house: () => house(label!), stall: () => stall(label!), gifts, snowman, photoWall,
     expo: expoBuilding, rpsObj: () => rpsObj(label!), rpsTable, gate, infoBoard, woodpile, rock,
   };
   const art = { canvas: make[kind]().flush() };
@@ -1026,7 +1137,7 @@ export function buildProp(kind: PropKind, label?: string): PropArt {
 
 /** 바닥에 굽는 그림자 반지름 */
 export const PROP_SHADOW: Partial<Record<PropKind, [number, number]>> = {
-  pine: [13, 4], pineTall: [15, 5], pineSmall: [9, 3], bush: [10, 3], lamp: [5, 2], bench: [14, 3], foodtruck: [50, 5], stall: [26, 4], picnic: [28, 5], capyRest: [13, 3], bucket: [6, 2], sign: [6, 2],
-  campfire: [13, 4], log: [17, 3], tent: [22, 4], lantern: [4, 2], bigTree: [58, 14], house: [44, 6], expo: [84, 7], gifts: [17, 3], snowman: [9, 3], photoWall: [66, 4], rpsObj: [12, 3], rpsTable: [17, 4],
+  pine: [13, 4], pineTall: [15, 5], pineSmall: [9, 3], bush: [10, 3], lamp: [5, 2], bench: [14, 3], foodtruck: [50, 5], stall: [26, 4], picnic: [28, 5], candyCane: [7, 2], sleigh: [22, 3], skates: [17, 3], sign: [6, 2],
+  campfire: [13, 4], log: [17, 3], tent: [22, 4], lantern: [4, 2], bigTree: [58, 14], house: [44, 6], expo: [84, 7], gifts: [17, 3], snowman: [9, 3], photoWall: [74, 4], rpsObj: [12, 3], rpsTable: [17, 4],
   gate: [44, 3], infoBoard: [20, 3], woodpile: [14, 3], rock: [12, 3],
 };

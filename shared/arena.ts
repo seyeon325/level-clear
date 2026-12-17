@@ -295,6 +295,8 @@ function buildExpo(): Arena & { frames: Frame[]; walls: ArenaProp[]; photo: { x:
   obj('rock', 210, 440, 22, 8);
   obj('paper', 270, 440, 22, 8);
   obj('table', 660, 462, 44, 16);
+  for (const px of [98, 322]) obj('post', px, 504, 6, 4);
+  obj('cam', 296, 526, 10, 5);
   obj('plant', 30, 540, 12, 6);
   obj('plant', 850, 540, 12, 6);
   return {

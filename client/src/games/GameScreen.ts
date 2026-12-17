@@ -166,6 +166,7 @@ export class GameScreen {
         mine ? h('small', {}, mine.win ? 'STAGE CLEAR' : 'NICE PLAY') : null,
         h('h2', {}, res.title),
         h('p', { class: 'dim' }, res.sub),
+        r.members.some((m) => m.bot) ? h('p', { class: 'dim' }, '봇과 함께한 연습 판이라 포인트와 코인은 없어요.') : null,
         h('ul', { class: 'lines' }, ...res.lines.map((l) => h('li', { class: l.win ? 'win' : '' }, h('span', { class: 'grow' }, l.name), h('span', { class: 'dim' }, l.text), l.win ? h('span', { class: 'tag gold' }, '승리') : null))),
         h(
           'div',

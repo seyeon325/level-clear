@@ -1,5 +1,5 @@
 import { CAMPFIRE_R, EAT_MS, SEAT_RANGE } from '../../shared/constants';
-import { nearSpringEdge, randomSpawn, WORLD, type Seat } from '../../shared/map';
+import { randomSpawn, WORLD, type Seat } from '../../shared/map';
 import type { ActRequest, ActResult, ChatChannel, ChatMessage, FoodId, PlayerInfo, RoomSnapshot, ServerToClientEvents } from '../../shared/protocol';
 import { EMOTES, FIRE_QUESTIONS, INTERACTION_DEF, INTERACTIONS, POSES, type EmoteId, type InteractionId, type PoseId } from '../../shared/social';
 import { Room, type IO } from './Room';
@@ -28,7 +28,7 @@ interface Req {
 const SEAT_BY_ID = new Map(WORLD.seats.map((s) => [s.id, s]));
 
 /**
- * 겨울 마을. 공용 맵 데이터로 충돌을 검사하고, 음식·온천·좌석,
+ * 겨울 마을. 공용 맵 데이터로 충돌을 검사하고, 음식·좌석,
  * 채팅(일반/모닥불/벤치/테이블), 이모티콘·포즈, 플레이어 상호작용을 서버에서 판정합니다.
  */
 export class PlazaRoom extends Room {
@@ -55,8 +55,8 @@ export class PlazaRoom extends Room {
     return randomSpawn();
   }
 
-  protected override canStand(x: number, y: number, bath: boolean): boolean {
-    return (bath ? WORLD.bathGrid : WORLD.collision).canStand(x, y);
+  protected override canStand(x: number, y: number): boolean {
+    return WORLD.collision.canStand(x, y);
   }
 
   protected override moveBlocked(id: number) {
@@ -72,7 +72,7 @@ export class PlazaRoom extends Room {
     const p = this.get(id);
     if (!p) return;
     this.releaseAll(id);
-    this.patch(id, { x: to.x, y: to.y, bath: false, seat: null, followId: null });
+    this.patch(id, { x: to.x, y: to.y, seat: null, followId: null });
   }
 
   /** 게임 방 입장·복귀 */
@@ -80,12 +80,8 @@ export class PlazaRoom extends Room {
     const p = this.get(id);
     if (!p) return;
     if (game) this.releaseAll(id);
-    this.patch(id, game ? { game, bath: false, ...(p.bath ? this.landNear(p) : {}) } : { game: null });
+    this.patch(id, game ? { game } : { game: null });
   }
-  private landNear(p: PlayerInfo) {
-    return WORLD.collision.nearest(p.x, p.y, 96) ?? randomSpawn();
-  }
-
   // ---------------------------------------------------------------- 테이블 위 음식
 
   tableFood(): Record<string, FoodId> {
@@ -150,11 +146,11 @@ export class PlazaRoom extends Room {
     return true;
   }
 
-  // ---------------------------------------------------------------- 상호작용 요청 (음식·온천·좌석·놀이기구)
+  // ---------------------------------------------------------------- 상호작용 요청 (음식·좌석·놀이기구)
 
   act(id: number, req: ActRequest): ActResult {
     const p = this.get(id);
-    if (!p) return { ok: false, reason: '아지트에 입장한 뒤 이용할 수 있어요.' };
+    if (!p) return { ok: false, reason: '마을에 들어온 뒤 이용할 수 있어요.' };
     const busy = () => (p.seat ? '먼저 일어나 주세요.' : null);
     if (this.hooks.frozen() || p.game) return { ok: false, reason: '지금은 할 수 없어요.' };
 
@@ -162,7 +158,6 @@ export class PlazaRoom extends Room {
       case 'eat': {
         if (!p.food) return { ok: false, reason: '들고 있는 음식이 없어요.' };
         if (p.eating) return { ok: true };
-        if (p.bath) return { ok: false, reason: '온천에서는 먹을 수 없어요.' };
         const food = p.food;
         this.patch(id, { eating: true });
         this.io.to(this.channel).emit('pe', id, food);
@@ -176,29 +171,11 @@ export class PlazaRoom extends Room {
         rec.timers.push(t);
         return { ok: true };
       }
-      case 'bath': {
-        if (req.on) {
-          if (p.bath) return { ok: true };
-          const b = busy();
-          if (b) return { ok: false, reason: b };
-          if (p.eating) return { ok: false, reason: '다 먹고 들어가요!' };
-          if (!nearSpringEdge(p.x, p.y)) return { ok: false, reason: '온천 가까이에서 들어갈 수 있어요.' };
-          const spot = WORLD.bathGrid.nearest(p.x, p.y + 26, 64) ?? WORLD.bathGrid.nearest(p.x, p.y + 6, 64);
-          if (!spot) return { ok: false, reason: '온천이 꽉 찼어요. 다른 쪽으로 가볼까요?' };
-          this.patch(id, { bath: true, x: spot.x, y: spot.y, followId: null });
-          return { ok: true };
-        }
-        if (!p.bath) return { ok: true };
-        const land = WORLD.collision.nearest(p.x, p.y, 96) ?? randomSpawn();
-        this.patch(id, { bath: false, x: land.x, y: land.y });
-        return { ok: true };
-      }
       case 'sit': {
         const seat = SEAT_BY_ID.get(req.seat);
         if (!seat) return { ok: false, reason: '앉을 수 없는 곳이에요.' };
         const b = busy();
         if (b) return { ok: false, reason: b };
-        if (p.bath) return { ok: false, reason: '온천에서 나온 뒤 앉을 수 있어요.' };
         if (p.eating) return { ok: false, reason: '다 먹고 앉아요!' };
         if (Math.hypot(p.x - seat.x, p.y - seat.y) > SEAT_RANGE + 10) return { ok: false, reason: '조금 더 가까이 가주세요.' };
         if (this.seats.has(seat.id)) return { ok: false, reason: '누가 이미 앉아 있어요.' };
@@ -261,7 +238,7 @@ export class PlazaRoom extends Room {
 
   chat(id: number, ch: ChatChannel, text: string): ActResult {
     const p = this.get(id);
-    if (!p) return { ok: false, reason: '아지트에 입장한 뒤 이용할 수 있어요.' };
+    if (!p) return { ok: false, reason: '마을에 들어온 뒤 이용할 수 있어요.' };
     if (this.hooks.isMuted(id)) return { ok: false, reason: '운영자가 채팅을 잠시 제한했어요.' };
     if (p.game) return { ok: false, reason: '게임 중에는 게임 채팅을 써주세요.' };
     const now = Date.now();
@@ -310,7 +287,7 @@ export class PlazaRoom extends Room {
   pose(id: number, kind: PoseId) {
     if (!(POSES as readonly string[]).includes(kind) || !this.has(id)) return;
     const p = this.get(id)!;
-    if (p.seat || p.bath || p.game) return;
+    if (p.seat || p.game) return;
     if (!this.cool(id, 'pose', 700)) return;
     this.io.to(this.channel).emit('pose', id, kind, Date.now());
   }
@@ -330,7 +307,7 @@ export class PlazaRoom extends Room {
     if (!this.cool(id, kind, def.cooldown)) return { ok: false, reason: '잠시 뒤에 다시 해보세요.' };
 
     if (def.request) {
-      if (kind === 'follow' && (p.seat || p.bath)) return { ok: false, reason: '지금은 따라갈 수 없어요.' };
+      if (kind === 'follow' && p.seat) return { ok: false, reason: '지금은 따라갈 수 없어요.' };
       const reqId = this.nextReq++;
       const r: Req = {
         id: reqId,
@@ -390,7 +367,7 @@ export class PlazaRoom extends Room {
       this.io.to(this.channel).emit('pose', r.to, 'dance', at);
       return;
     }
-    if (from.seat || from.bath) return;
+    if (from.seat) return;
     this.patch(r.from, { followId: r.to });
     this.hooks.emitTo(r.from, 'info', `${to.nickname} 님을 따라가요. 움직이면 따라가기가 끝나요.`);
     this.hooks.emitTo(r.to, 'info', `${from.nickname} 님이 나를 따라와요.`);
@@ -411,7 +388,8 @@ export class PlazaRoom extends Room {
 
   fireQuestion(id: number, next: boolean): string {
     const p = this.get(id);
-    if (next && p && this.inCampfire(p) && Date.now() - this.fireQAt > 2500) {
+    if (!p || !this.inCampfire(p)) return '';
+    if (next && Date.now() - this.fireQAt > 1200) {
       let q = this.fireQ;
       while (q === this.fireQ) q = FIRE_QUESTIONS[Math.floor(Math.random() * FIRE_QUESTIONS.length)];
       this.fireQ = q;

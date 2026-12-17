@@ -26,14 +26,27 @@ export function valueNoise(x: number, y: number, scale: number, seed: number) {
   return a + (b - a) * s(fx) + (c - a) * s(fy) + (a - b - c + d) * s(fx) * s(fy);
 }
 
+/** 눈밭: 낱알 노이즈 대신 2px 단위로 끊어지는 넓은 덩어리 */
 export function snowColor(x: number, y: number) {
-  const n = hash2(x, y, 1);
-  const v = valueNoise(x, y, 30, 7) * 0.65 + valueNoise(x, y, 9, 3) * 0.35;
-  let c: string = v > 0.62 ? P.snowLight : v > 0.36 ? P.snow : P.snow2;
-  if (v < 0.24) c = mix(P.snow2, P.snowDark, 0.4);
-  if (n > 0.994) c = '#ffffff';
-  else if (n < 0.012) c = P.snowDark;
-  return c;
+  const qx = x & ~1;
+  const qy = y & ~1;
+  const v = valueNoise(qx, qy, 34, 7) * 0.7 + valueNoise(qx, qy, 12, 3) * 0.3;
+  if (v > 0.66) return P.snowLight;
+  if (v < 0.27) return P.snow2;
+  // 드문드문 반짝이는 십자 결정
+  const cx = Math.floor(x / 23);
+  const cy = Math.floor(y / 19);
+  if (hash2(cx, cy, 61) > 0.8) {
+    const dx = x - cx * 23 - 11;
+    const dy = y - cy * 19 - 9;
+    if ((dx === 0 && Math.abs(dy) <= 1) || (dy === 0 && Math.abs(dx) <= 1)) return '#ffffff';
+  }
+  return P.snow;
+}
+/** 길 위에 남은 눈 무더기 (가장자리가 또렷한 덩어리) */
+function drift(x: number, y: number, scale: number, seed: number, cut: number): string | null {
+  const v = valueNoise(x & ~1, y & ~1, scale, seed);
+  return v > cut + 0.04 ? P.snowLight : v > cut ? P.snowDark : null;
 }
 
 let baked: HTMLCanvasElement | null = null;
@@ -48,7 +61,7 @@ export function bakeGround(): HTMLCanvasElement {
       const jx = x + Math.round((valueNoise(x, y, 11, 31) - 0.5) * 9);
       const jy = y + Math.round((valueNoise(x, y, 11, 47) - 0.5) * 9);
       const j = tileAt(Math.floor(jx / TILE), Math.floor(jy / TILE));
-      const soft = (v: TileType) => v !== T.DECK && v !== T.SPRING && v !== T.WALL;
+      const soft = (v: TileType) => v !== T.DECK && v !== T.ICE && v !== T.WALL;
       ter[y * W + x] = soft(t) && soft(j) ? j : t;
     }
   const at = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? T.GRASS : ter[y * W + x]);
@@ -72,7 +85,7 @@ export function bakeGround(): HTMLCanvasElement {
           if (ly === 0 || lx === 0) c = P.paveDark;
           else if (ly === 1 && lx > 1 && lx < 8) c = mix(c, '#ffffff', 0.22);
           else if ((ly === 5 && lx > 1) || lx === 9) c = mix(c, P.paveDark, 0.4);
-          if (valueNoise(x, y, 13, 12) > 0.74 && n > 0.35) c = snowColor(x, y);
+          c = drift(x, y, 15, 12, 0.76) ?? c;
           break;
         }
         case T.PLAZA: {
@@ -91,12 +104,14 @@ export function bakeGround(): HTMLCanvasElement {
           const fa = (sa % 1) * ((d * Math.PI * 2) / segs);
           if (fr < 1 || fa < 1) c = P.plazaGrout;
           else if (fr < 2) c = mix(c, '#ffffff', 0.18);
-          if (valueNoise(x, y, 17, 19) > 0.77 && n > 0.3) c = snowColor(x, y);
+          c = drift(x, y, 19, 19, 0.8) ?? c;
           break;
         }
         case T.DIRT: {
-          c = n > 0.9 ? '#a38a71' : n < 0.1 ? P.dirtDark : P.dirt;
-          if (valueNoise(x, y, 8, 5) > 0.7) c = mix(P.dirt, P.snow2, 0.45);
+          const v = valueNoise(x & ~1, y & ~1, 9, 5);
+          c = v > 0.68 ? '#a38a71' : v < 0.3 ? P.dirtDark : P.dirt;
+          // 흩어진 잔돌
+          if (hash2(x >> 2, y >> 2, 71) > 0.95 && (x & 3) < 2 && (y & 3) < 2) c = (y & 3) === 0 ? '#c9b59d' : '#6f5a47';
           break;
         }
         case T.DECK: {
@@ -107,7 +122,7 @@ export function bakeGround(): HTMLCanvasElement {
           if (y % 6 === 5 || seam) c = P.woodDark;
           else if (y % 6 === 0) c = mix(c, '#ffffff', 0.15);
           else if (n > 0.965) c = P.woodDark;
-          if (valueNoise(x, y, 15, 23) > 0.78 && n > 0.25) c = P.snow;
+          c = drift(x, y, 15, 23, 0.8) ?? c;
           break;
         }
         case T.STONE: {
@@ -117,13 +132,17 @@ export function bakeGround(): HTMLCanvasElement {
           c = tone > 0.5 ? P.stoneLight : '#b4bdc9';
           if (!lx || !ly) c = P.stoneDark;
           else if (lx === 1 || ly === 1) c = mix(c, '#ffffff', 0.3);
-          if (valueNoise(x, y, 14, 29) > 0.76) c = snowColor(x, y);
+          c = drift(x, y, 14, 29, 0.78) ?? c;
           break;
         }
-        case T.SPRING: {
-          const depth = valueNoise(x, y, 13, 4);
-          c = depth > 0.6 ? '#4d9aa0' : depth > 0.34 ? '#60b0b1' : '#7cc5c0';
-          if (Math.sin(x * 0.3 + Math.sin(y * 0.7) * 2 + y * 1.1) > 0.94 && n > 0.3) c = '#c5ece6';
+        case T.ICE: {
+          // 빙판: 비스듬한 빛 띠 + 스케이트 자국
+          const k = (((x + y * 2) % 92) + 92) % 92;
+          c = k < 10 ? '#dff0f8' : k < 14 ? '#c3dfee' : k > 40 && k < 45 ? '#cfe6f2' : valueNoise(x & ~1, y & ~1, 22, 4) > 0.55 ? '#9fc8de' : '#acd1e4';
+          const r = Math.hypot((x - 576) * 0.62, y - 648);
+          const a = Math.atan2(y - 648, (x - 576) * 0.62);
+          if ((Math.abs(r - 34) < 0.6 || Math.abs(r - 40) < 0.5) && Math.sin(a * 3 + r) > -0.2) c = '#e9f6fb';
+          if (Math.abs(r - 37) < 0.5 && Math.sin(a * 5) > 0.5) c = '#7fb0cc';
           break;
         }
         default:
@@ -139,17 +158,17 @@ export function bakeGround(): HTMLCanvasElement {
       const up = at(x, y - 1);
       const dn = at(x, y + 1);
       if (t === T.GRASS) {
-        if (dn !== T.GRASS && dn !== T.SPRING && dn !== T.WALL) pc.set(x, y, P.snowDeep);
-        else if (at(x, y + 2) !== T.GRASS && at(x, y + 2) !== T.SPRING) pc.set(x, y, '#ffffff');
+        if (dn !== T.GRASS && dn !== T.ICE && dn !== T.WALL) pc.set(x, y, P.snowDeep);
+        else if (at(x, y + 2) !== T.GRASS && at(x, y + 2) !== T.ICE) pc.set(x, y, '#ffffff');
         else if (up !== T.GRASS && up !== T.WALL) pc.set(x, y, '#ffffff');
-      } else if (t !== T.SPRING && t !== T.WALL) {
+      } else if (t !== T.ICE && t !== T.WALL) {
         if (up === T.GRASS) pc.tint(x, y, P.ink, 0.34);
         else if (at(x, y - 2) === T.GRASS) pc.tint(x, y, P.ink, 0.16);
         if (t === T.DECK && dn !== T.DECK) pc.set(x, y, P.woodDeep);
       }
     }
 
-  stoneRim(pc, ter);
+  iceRim(pc, ter);
   footprints(pc, ter);
   snowDeco(pc, ter);
   backForest(pc);
@@ -168,44 +187,21 @@ export function bakeGround(): HTMLCanvasElement {
   return (baked = pc.flush());
 }
 
-/** 온천 돌 테두리 (물에서 6px 이내의 땅) */
-function stoneRim(pc: PixelCanvas, ter: Uint8Array) {
-  const RIM = 7;
-  const dist = new Uint8Array(W * H).fill(255);
-  let front: number[] = [];
-  for (let i = 0; i < W * H; i++)
-    if (ter[i] === T.SPRING) {
-      dist[i] = 0;
-      front.push(i);
-    }
-  for (let d = 1; d <= RIM && front.length; d++) {
-    const next: number[] = [];
-    for (const i of front)
-      for (const j of [i - 1, i + 1, i - W, i + W]) {
-        if (j < 0 || j >= W * H || dist[j] !== 255) continue;
-        dist[j] = d;
-        next.push(j);
+/** 링크 둘레: 얼음 쪽 그늘 + 밀어둔 눈 턱 */
+function iceRim(pc: PixelCanvas, ter: Uint8Array) {
+  const ice = (x: number, y: number) => ter[y * W + x] === T.ICE;
+  for (let y = 560; y < H - 8; y++)
+    for (let x = 440; x < 710; x++) {
+      if (ice(x, y)) {
+        if (!ice(x, y - 1) || !ice(x, y - 2) || !ice(x, y - 3)) pc.set(x, y, '#6f9fbe');
+        else if (!ice(x - 1, y) || !ice(x + 1, y) || !ice(x, y + 1)) pc.set(x, y, '#85b3cd');
+        continue;
       }
-    front = next;
-  }
-  for (let i = 0; i < W * H; i++) {
-    const x = i % W;
-    const y = (i / W) | 0;
-    const d = dist[i];
-    if (ter[i] === T.SPRING) {
-      if ([i - 1, i + 1, i - W, i + W].some((j) => ter[j] !== T.SPRING)) pc.set(x, y, '#d9f3ee');
-      continue;
+      let d = 9;
+      for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) if (ice(x + i, y + j)) d = Math.min(d, Math.max(Math.abs(i), Math.abs(j)) + (Math.abs(i) > 2 && Math.abs(j) > 2 ? 1 : 0));
+      if (d > 4) continue;
+      pc.set(x, y, d === 1 ? P.snowDark : d < 4 ? '#ffffff' : P.snow2);
     }
-    if (d === 255) continue;
-    const row = Math.floor(y / 6);
-    const sx = x + (row % 2) * 4;
-    const tone = hash2(Math.floor(sx / 8), row, 31);
-    let c: string = tone > 0.66 ? '#9da5ae' : tone > 0.33 ? '#858e99' : '#747d89';
-    if (sx % 8 === 0 || y % 6 === 0) c = '#565f6b';
-    else if (y % 6 === 1) c = P.snow;
-    if (d === 1) c = '#4b535f';
-    pc.set(x, y, c);
-  }
 }
 
 /** 눈 위 발자국 */
@@ -278,7 +274,7 @@ function backForest(pc: PixelCanvas) {
 
 // ------------------------------------------------------------------ 밤 조명 지도
 
-export const LIGHT_SCALE = 4;
+export const LIGHT_SCALE = 2;
 /** 밤 색 (곱하기로 덮음) */
 const NIGHT = [98, 116, 160];
 export interface Light {
@@ -302,12 +298,15 @@ export function worldLights(): Light[] {
     if (p.kind === 'picnic') out.push({ x: p.x, y: p.y - 14, r: 56, a: 0.5 });
     if (p.kind === 'expo') out.push({ x: p.x, y: p.y - 30, r: 120, a: 0.95, c: [225, 240, 255] }, { x: p.x, y: p.y + 14, r: 80, a: 0.7, c: [225, 240, 255] });
     if (p.kind === 'bigTree') out.push({ x: p.x, y: p.y - 40, r: 130, a: 0.8 }, { x: p.x, y: p.y + 16, r: 150, a: 0.55 });
-    if (p.kind === 'photoWall') out.push({ x: p.x, y: p.y + 6, r: 96, a: 0.85 });
+    if (p.kind === 'photoWall') for (const dx of [-52, 0, 52]) out.push({ x: p.x + dx, y: p.y - 34, r: 62, a: 1, c: [240, 236, 226] }, { x: p.x + dx, y: p.y + 10, r: 56, a: 0.5 });
+    if (p.kind === 'sign') out.push({ x: p.x, y: p.y - 18, r: 44, a: 0.7 });
+    if (p.kind === 'sleigh') out.push({ x: p.x, y: p.y - 6, r: 40, a: 0.5 });
     if (p.kind === 'tent') out.push({ x: p.x, y: p.y - 6, r: 40, a: 0.6 });
     if (p.kind === 'gate') out.push({ x: p.x - 38, y: p.y - 20, r: 48, a: 0.7 }, { x: p.x + 38, y: p.y - 20, r: 48, a: 0.7 });
   }
   return out;
 }
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 export function bakeLight(w: number, h: number, lights: Light[], night = NIGHT, scale = LIGHT_SCALE): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = Math.ceil(w / scale);
@@ -330,6 +329,22 @@ export function bakeLight(w: number, h: number, lights: Light[], night = NIGHT, 
     ctx.fillStyle = grd;
     ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2);
   }
+  // 밝기를 몇 단계로 끊고 경계만 디더로 섞어 도트 조명으로
+  const im = ctx.getImageData(0, 0, c.width, c.height);
+  const d = im.data;
+  for (let y = 0; y < c.height; y++)
+    for (let x = 0; x < c.width; x++) {
+      const i = (y * c.width + x) * 4;
+      const lum = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      const base = (night[0] + night[1] + night[2]) / 3;
+      const t = Math.max(0, (lum - base) / (255 - base)) * 7;
+      const q = Math.floor(t + 0.28 + (BAYER[(y & 3) * 4 + (x & 3)] / 16) * 0.44) / 7;
+      if (t < 0.01) continue;
+      const k = Math.min(1, q);
+      const s = t > 0 ? k / (t / 7) : 0;
+      for (let ch = 0; ch < 3; ch++) d[i + ch] = Math.min(255, night[ch] + (d[i + ch] - night[ch]) * Math.min(2, s));
+    }
+  ctx.putImageData(im, 0, 0);
   return c;
 }
 let lightMap: HTMLCanvasElement | null = null;

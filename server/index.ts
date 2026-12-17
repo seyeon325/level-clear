@@ -275,6 +275,7 @@ const rooms = new RoomManager({
   },
   startBlock: () =>
     !PLAY_MODES.includes(store.d.mode) ? `지금은 ${MODE_NAME[store.d.mode]} 시간이에요. 자유 활동 시간에 다시 시작할 수 있어요.` : store.d.roomsLocked ? '새 게임 시작이 잠시 닫혀 있어요.' : null,
+  botsOn: () => store.d.bots !== false,
   finished: (game, o) => {
     for (const id of o.done) {
       const n = noOf(id);
@@ -343,7 +344,7 @@ function admins(): IOSocket[] {
 
 function eventState(forAdmin: boolean): EventState {
   return {
-    mode: store.d.mode, screen: store.d.screen, roomsLocked: store.d.roomsLocked, online: plaza.onlineCount, wishes: store.wishes().length, schedule: store.d.schedule, qaLive: store.liveAsk(),
+    mode: store.d.mode, screen: store.d.screen, roomsLocked: store.d.roomsLocked, bots: store.d.bots !== false, online: plaza.onlineCount, wishes: store.wishes().length, schedule: store.d.schedule, qaLive: store.liveAsk(),
     vr: store.vrState(), draw: show.draw, ending: show.ending.preview && !forAdmin ? { ...ENDING_OFF, ...store.d.ending } : show.ending, workNotes: store.noteCount,
   };
 }
@@ -476,7 +477,7 @@ io.on('connection', (rawSocket) => {
     const spawn = hint && Number.isFinite(hint.x) && Number.isFinite(hint.y) && plaza.isWalkable(hint.x, hint.y) ? { x: Math.round(hint.x), y: Math.round(hint.y) } : plaza.spawnPoint();
     const info: PlayerInfo = {
       id: nextPlayerId++, nickname: profile.nickname, role: profile.grade === 4 ? 'senior' : 'junior', grade: profile.grade, gradeText: profile.gradeText ?? '', look: profile.look,
-      x: spawn.x, y: spawn.y, dir: 0, moving: false, status: 'online', joinedAt: Date.now(), food: null, eating: false, bath: false, seat: null, followId: null, noPrank: false, game: null,
+      x: spawn.x, y: spawn.y, dir: 0, moving: false, status: 'online', joinedAt: Date.now(), food: null, eating: false, seat: null, followId: null, noPrank: false, game: null,
       vr: !!r.pass.acts.vr,
     };
     const session = sessions.create(randomUUID(), info.id, profile.nickname, owner, profile.pass);
@@ -628,7 +629,7 @@ function handleLv(socket: IOSocket, m: { session: Session; info: PlayerInfo; no:
     case 'buy':
       return FOOD_IDS.includes(req.food) ? store.buy(n, req.food) : bad('메뉴를 찾을 수 없어요.');
     case 'hold': {
-      if (m.info.game || m.info.bath) return bad('지금은 들 수 없어요.');
+      if (m.info.game) return bad('지금은 들 수 없어요.');
       if (m.info.eating) return bad('지금 먹는 중이에요.');
       if (!FOOD_IDS.includes(req.food) || !store.takeFood(n, req.food)) return bad('가방에 없는 음식이에요.');
       if (m.info.food) store.putFood(n, m.info.food);
@@ -672,6 +673,11 @@ function handleLv(socket: IOSocket, m: { session: Session; info: PlayerInfo; no:
       return rooms.setOpts(pid, req.opts ?? {});
     case 'again':
       return rooms.again(pid);
+    case 'bots':
+      return rooms.bots(pid, Number(req.n));
+    case 'practice':
+      if (!GAME_IDS.includes(req.game as GameId)) return bad('알 수 없는 게임이에요.');
+      return rooms.practice(pid, req.game, req.opts ?? {});
     case 'gchat': {
       const text = sanitizeText(req.text, CHAT_MAX);
       if (!text) return bad('메시지를 입력해주세요.');
@@ -823,6 +829,11 @@ function handleAdm(req: AdmReq): AdmRes {
     case 'screen':
       if (!SCREEN_VIEWS.includes(req.view)) return bad('알 수 없는 화면이에요.');
       store.d.screen = req.view;
+      store.save();
+      sendEvent(true);
+      return ok;
+    case 'botsOn':
+      store.d.bots = !!req.v;
       store.save();
       sendEvent(true);
       return ok;

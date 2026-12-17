@@ -96,9 +96,8 @@ const SFX: Record<string, SfxDef> = {
   // 푸드트럭
   'food.buy': { cd: 200, vol: 0.6, play: (e, t, v) => e.arp([1319, 1568, 2093], 0.05, 'square', v * 0.4, t, 0.08) },
   'food.eat': { cd: 250, vol: 0.5, play: (e, t, v) => [0, 0.14, 0.28].forEach((d) => e.noise(0.05, v, t + d, 700, 'lowpass')) },
-  // 놀이터 · 온천
-  'bath.in': { cd: 300, vol: 0.55, play: (e, t, v) => (e.noise(0.35, v, t, 900, 'lowpass', 300), e.tone(600, 0.15, 'sine', v * 0.3, t + 0.1, 300)) },
-  'bath.out': { cd: 300, vol: 0.45, play: (e, t, v) => e.noise(0.2, v, t, 1400, 'bandpass') },
+  // 아이스링크
+  'skate': { cd: 260, vol: 0.28, play: (e, t, v) => e.noise(0.22, v, t, 3200, 'bandpass') },
   // 벤치 · 테이블
   sit: { cd: 200, vol: 0.45, play: (e, t, v) => (e.noise(0.05, v * 0.6, t, 500, 'lowpass'), e.tone(392, 0.07, 'triangle', v * 0.4, t)) },
   stand: { cd: 200, vol: 0.4, play: (e, t, v) => e.tone(392, 0.07, 'triangle', v * 0.4, t, 523) },

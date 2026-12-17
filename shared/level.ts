@@ -393,6 +393,8 @@ export interface EventState {
   screen: ScreenView;
   /** 새 게임 시작 잠금 */
   roomsLocked: boolean;
+  /** 연습 봇을 부를 수 있는지 */
+  bots: boolean;
   online: number;
   wishes: number;
   schedule: ScheduleRow[];
@@ -430,6 +432,8 @@ export interface RoomMember {
   ready: boolean;
   spectator: boolean;
   away: boolean;
+  /** 연습 봇 */
+  bot?: boolean;
 }
 export interface ResultLine {
   id: number;
@@ -698,6 +702,8 @@ export type LvReq =
   | { op: 'kick'; id: number }
   | { op: 'opts'; opts: RoomOpts }
   | { op: 'again' }
+  | { op: 'bots'; n: number }
+  | { op: 'practice'; game: GameId; opts?: RoomOpts }
   | { op: 'gchat'; text: string }
   | { op: 'wishes' }
   | { op: 'wish'; text: string; anon: boolean }
@@ -763,6 +769,7 @@ export type AdmReq =
   | { op: 'mode'; mode: Mode }
   | { op: 'screen'; view: ScreenView }
   | { op: 'lockRooms'; v: boolean }
+  | { op: 'botsOn'; v: boolean }
   | { op: 'notice'; text: string }
   | { op: 'issued'; from: number; to: number }
   | { op: 'act'; no: number; act: ActivityId; on: boolean }

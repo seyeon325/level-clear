@@ -3,6 +3,7 @@ import { EXPO, frameAt, FRAME_H, FRAME_W } from '../../../shared/arena';
 import { NOTE_KIND, WORK_NOTE_MAX, workImg, type ExpoView, type GameView, type NoteKind, type Work, type WorkNote } from '../../../shared/level';
 import { drawChar, make } from '../games/arenaArt';
 import { ArenaView, type G, type Item } from '../games/ArenaView';
+import { hash2 } from '../game/art/pixel';
 import { buildProp } from '../game/art/props';
 import { openPhotoResult } from '../photo';
 import type { App } from '../ui/App';
@@ -28,37 +29,97 @@ const png = (n: string) => `/expo/${n}.png`;
 
 function bakeHall() {
   return make(EXPO.w, EXPO.h, (_g, R) => {
-    // 밝은 회색 에폭시 바닥
-    R(0, 0, EXPO.w, EXPO.h, '#dfe2e5');
-    for (let y = 72; y < EXPO.h; y += 40)
-      for (let x = 0; x < EXPO.w; x += 40) {
-        R(x, y + 39, 40, 1, '#d1d5d9');
-        R(x + 39, y, 1, 40, '#d1d5d9');
+    // 밝은 원목 마루: 긴 널을 엇갈려 깔고, 널마다 톤과 나뭇결이 조금씩 다름
+    const TONE = ['#cfc1ab', '#cabba4', '#d4c7b2', '#c6b69e'];
+    for (let y = 72, r = 0; y < EXPO.h; y += 10, r++)
+      for (let x = -Math.floor(hash2(r, 3, 5) * 96); x < EXPO.w; x += 96) {
+        const n = hash2(x, r, 5);
+        R(x, y, 96, 10, TONE[Math.floor(n * 4)]);
+        R(x, y + 9, 96, 1, '#b5a48b');
+        R(x + 95, y, 1, 9, '#b5a48b');
+        const a = Math.floor(n * 50) + 8;
+        R(x + a, y + 3, 18, 1, '#c0b097');
+        R(x + a + 8, y + 6, 12, 1, '#c0b097');
       }
-    // 관람 동선: 전시의 순환을 따르는 점선
-    for (let x = 60; x < 820; x += 14) R(x, 246, 7, 2, '#9fdcf5');
-    for (let y = 100; y < 520; y += 14) R(439, y, 2, 7, '#9fdcf5');
+    // 관람 동선 화살표
+    for (const [x, y] of [[120, 244], [280, 244], [600, 244], [760, 244], [120, 380], [760, 380]]) {
+      R(x, y, 10, 2, CYAN);
+      R(x + 7, y - 2, 2, 6, CYAN);
+      R(x + 9, y - 1, 2, 4, CYAN);
+    }
     for (const w of EXPO.walls) {
-      R(w.x, w.y, w.w, w.h, '#ffffff');
-      R(w.x, w.y, w.w, 5, '#c9ced3');
-      R(w.x, w.y + w.h - 3, w.w, 3, '#e3e6e9');
-      R(w.x, w.y + w.h, w.w, 5, 'rgba(40,52,66,0.16)');
+      const base = w.y + w.h;
+      // 벽 아래 그늘 두 단
+      R(w.x, base, w.w, 4, '#93836b');
+      R(w.x, base + 4, w.w, 4, '#ad9c83');
+      R(w.x, w.y, w.w, w.h, '#e9edf0');
+      R(w.x, w.y, w.w, 4, '#fbfcfd');
+      R(w.x, w.y + 4, w.w, 2, '#9aa6b1');
+      R(w.x, base - 5, w.w, 5, '#55626f');
+      R(w.x, base - 5, w.w, 1, '#7d8a97');
       if (w.y > 0) {
-        R(w.x, w.y, 1, w.h, '#d6dade');
-        R(w.x + w.w - 1, w.y, 1, w.h, '#d6dade');
+        R(w.x, w.y, 2, w.h, '#fbfcfd');
+        R(w.x + w.w - 3, w.y, 3, w.h, '#b7c1ca');
       }
     }
-    R(0, 0, 12, EXPO.h, '#eef0f2');
-    R(12, 72, 2, EXPO.h, '#cfd4d9');
-    R(EXPO.w - 12, 0, 12, EXPO.h, '#eef0f2');
-    R(EXPO.w - 14, 72, 2, EXPO.h, '#cfd4d9');
-    R(0, EXPO.h - 10, EXPO.w, 10, '#c9ced3');
-    // 출입구
-    R(404, EXPO.h - 10, 72, 10, '#2e2826');
-    R(408, EXPO.h - 34, 64, 24, '#b9c0c7');
-    R(410, EXPO.h - 32, 60, 20, '#a9b1b9');
-    // 포토존 바닥 원
-    for (let a = 0; a < 80; a++) R(210 + Math.cos((a / 80) * 6.28) * 92 - 1, 462 + Math.sin((a / 80) * 6.28) * 40 - 1, 3, 2, CYAN);
+    // 작품마다 조명: 벽에 계단식 빛 + 바닥에 떨어지는 빛
+    for (const f of EXPO.frames) {
+      const t = f.y - FRAME_H;
+      R(f.x - 26, t - 6, 52, FRAME_H + 12, '#f3f5f6');
+      R(f.x - 34, t - 2, 68, FRAME_H + 8, '#f3f5f6');
+      R(f.x - 22, t - 6, 44, 6, '#fffdf4');
+      R(f.x - 3, t - 9, 6, 3, '#3a4552');
+      R(f.x - 2, t - 6, 4, 1, '#ffe9b0');
+      R(f.x - 36, f.y + 23, 72, 10, '#e6dcc6');
+      R(f.x - 30, f.y + 33, 60, 3, '#e6dcc6');
+    }
+    R(0, 0, 12, EXPO.h, '#e3e8ec');
+    R(10, 72, 2, EXPO.h, '#9aa6b1');
+    R(EXPO.w - 12, 0, 12, EXPO.h, '#e3e8ec');
+    R(EXPO.w - 12, 72, 2, EXPO.h, '#9aa6b1');
+    R(0, EXPO.h - 10, EXPO.w, 10, '#55626f');
+    R(0, EXPO.h - 10, EXPO.w, 2, '#e3e8ec');
+    // 출입구 매트
+    R(404, EXPO.h - 10, 72, 10, '#2c3a4e');
+    R(406, EXPO.h - 36, 68, 26, '#3a4552');
+    R(409, EXPO.h - 33, 62, 20, '#4d5a69');
+    for (let x = 412; x < 468; x += 6) R(x, EXPO.h - 31, 3, 16, '#5b6979');
+    // 포토존: 낮은 무대 + 전시 색 러그 + 네 가지 공식 색 조명 띠
+    const [sx, sy, sw, sh] = [96, 408, 228, 92];
+    R(sx + 4, sy + sh, sw - 4, 9, '#93836b');
+    R(sx, sy, sw, sh, '#1c1838');
+    for (let y = sy, r = 0; y < sy + sh; y += 8, r++) {
+      for (let x = sx - ((r * 37) % 52); x < sx + sw; x += 52) {
+        const x0 = Math.max(sx, x);
+        const w = Math.min(sx + sw, x + 51) - x0;
+        if (w > 0) R(x0, y, w, 7, ['#2a2650', '#26224a', '#2e2a57'][Math.floor(hash2(x, r, 9) * 3)]);
+      }
+      R(sx, y + 7, sw, 1, '#1c1838');
+    }
+    R(sx, sy + sh, sw, 6, '#141128');
+    R(sx, sy + sh, sw, 1, '#5a54a0');
+    ['#c6f53f', '#ff7ac6', '#3c6bff', '#8a5cff'].forEach((c, k) => R(sx + 6 + k * 55, sy + sh + 2, 50, 2, c));
+    const rug = (g: number, c: string) => {
+      const rx = 80 - g * 1.4;
+      const ry = 26 - g * 0.7;
+      for (let y = -26; y < 26; y += 2) {
+        const t = (y + 1) / ry;
+        if (Math.abs(t) >= 1) continue;
+        const w = Math.round((Math.sqrt(1 - t * t) * rx) / 2) * 2;
+        R(210 - w, 472 + y, w * 2, 2, c);
+      }
+    };
+    rug(0, '#f6f3ea');
+    rug(4, '#1c1838');
+    rug(12, CYAN);
+    rug(20, '#f6f3ea');
+    // 서는 자리 발자국
+    for (const x of [182, 206, 230]) {
+      R(x, 468, 3, 5, '#1c1838');
+      R(x + 5, 468, 3, 5, '#1c1838');
+      R(x, 475, 3, 2, '#1c1838');
+      R(x + 5, 475, 3, 2, '#1c1838');
+    }
   });
 }
 
@@ -73,6 +134,23 @@ export class GalleryArena extends ArenaView {
     R(34, 9, 3, 7, '#2e2826');
   });
   private table = buildProp('rpsTable').canvas;
+  /** 삼각대에 올린 카메라 */
+  private tripod = make(20, 32, (_g, R) => {
+    const K = '#1d2430';
+    R(9, 14, 3, 16, K);
+    for (let i = 0; i < 12; i++) {
+      R(8 - Math.floor(i / 2), 19 + i, 2, 1, K);
+      R(11 + Math.floor(i / 2), 19 + i, 2, 1, K);
+    }
+    R(2, 3, 16, 12, K);
+    R(6, 1, 7, 3, K);
+    R(3, 4, 14, 10, '#55626f');
+    R(3, 4, 14, 2, '#7d8a97');
+    R(6, 6, 8, 7, K);
+    R(7, 7, 6, 5, '#2f86ad');
+    R(8, 7, 2, 2, '#dff4fb');
+    R(15, 6, 1, 1, '#ff7ac6');
+  });
   private works: Work[] = [];
   private photoMode = false;
 
@@ -196,23 +274,30 @@ export class GalleryArena extends ArenaView {
         if (p.k === 'bench') g.drawImage(this.bench, Math.round(p.x - this.bench.width / 2), p.y - this.bench.height);
         else if (p.k === 'table') g.drawImage(this.table, Math.round(p.x - this.table.width / 2), p.y - this.table.height);
         else if (p.k === 'plant') {
-          g.fillStyle = '#ffffff';
-          g.fillRect(p.x - 6, p.y - 9, 12, 9);
-          g.fillStyle = '#c9ced3';
-          g.fillRect(p.x - 6, p.y - 2, 12, 2);
-          for (const [dx, dy, c] of [[-7, -20, '#3d5a4c'], [-2, -25, '#557560'], [3, -19, '#3d5a4c'], [-4, -15, '#5d8064']] as const) {
-            g.fillStyle = c;
-            g.fillRect(p.x + dx, p.y + dy, 5, 12);
-          }
+          // 전구를 감은 작은 화분 트리
+          const c = buildProp('pineSmall').canvas;
+          g.fillStyle = '#1d2430';
+          g.fillRect(p.x - 7, p.y - 10, 14, 10);
+          g.fillStyle = '#b5643f';
+          g.fillRect(p.x - 6, p.y - 9, 12, 8);
+          g.fillStyle = '#d98a5e';
+          g.fillRect(p.x - 6, p.y - 9, 12, 2);
+          g.drawImage(c, Math.round(p.x - c.width / 2), p.y - 6 - c.height);
+        } else if (p.k === 'post') {
+          // 안내 기둥과 늘어진 줄
+          g.fillStyle = '#1d2430';
+          g.fillRect(p.x - 4, p.y - 3, 8, 3);
+          g.fillRect(p.x - 2, p.y - 20, 4, 18);
+          g.fillStyle = '#e3b457';
+          g.fillRect(p.x - 1, p.y - 18, 2, 15);
+          g.fillRect(p.x - 2, p.y - 22, 4, 4);
+        } else if (p.k === 'cam') {
+          g.drawImage(this.tripod, p.x - 10, p.y - 32);
         } else {
-          // 공식 픽토그램 조형물
-          g.fillStyle = 'rgba(40,52,66,0.2)';
-          g.fillRect(p.x - 15, p.y - 3, 30, 5);
-          g.fillStyle = '#ffffff';
-          g.fillRect(p.x - 13, p.y - 9, 26, 9);
-          g.fillStyle = '#c9ced3';
-          g.fillRect(p.x - 13, p.y - 2, 26, 2);
-          this.pic(g, png(`i-${p.k}`), p.x - 16, p.y - 40, 32, 32);
+          const c = buildProp('rpsObj', p.k).canvas;
+          g.fillStyle = 'rgba(28,24,56,0.28)';
+          g.fillRect(p.x - 17, p.y - 3, 34, 5);
+          g.drawImage(c, Math.round(p.x - c.width / 2), p.y - c.height);
         }
       },
     }));
@@ -225,7 +310,7 @@ export class GalleryArena extends ArenaView {
     g.font = `700 ${12 * k}px "Pretendard Variable", Pretendard, sans-serif`;
     g.fillStyle = '#0078a3';
     g.fillText('전시 소개', sx(EXPO.intro.x), sy(EXPO.intro.y + 6));
-    g.fillText('포토존', sx(EXPO.photo.x), sy(EXPO.photo.y + 36));
+    g.fillText('포토존', sx(EXPO.photo.x), sy(EXPO.photo.y + 44));
     g.fillText('가위바위보 테이블', sx(EXPO.table.x), sy(EXPO.table.y + 22));
     g.font = `600 ${11 * k}px "Pretendard Variable", Pretendard, sans-serif`;
     g.fillStyle = '#2e2826';
@@ -234,7 +319,7 @@ export class GalleryArena extends ArenaView {
       if (!w) continue;
       const max = 13;
       const t = Array.from(w.title).length > max ? Array.from(w.title).slice(0, max).join('') + '…' : w.title;
-      g.fillText(t, sx(f.x), sy(f.y + 14));
+      g.fillText(t, sx(f.x), sy(f.y + 32));
     }
   }
 }

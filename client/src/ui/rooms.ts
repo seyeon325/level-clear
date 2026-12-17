@@ -7,6 +7,9 @@ import { btn, fill, h } from './dom';
 
 const count = (g: { min: number; max: number }) => (g.min === g.max ? `${g.max}명` : `${g.min}~${g.max}명`);
 
+/** 혼자서 바로: 비공개 방을 만들고 봇을 채워 시작 */
+const practice = (app: App, game: GameId, opts = {}) => app.lv({ op: 'practice', game, opts });
+
 export function openRooms(app: App, only?: GameId | 'board') {
   const { store } = app;
   if (store.room && store.room.game !== 'expo' && store.room.phase === 'lobby') return openLobby(app);
@@ -26,6 +29,9 @@ export function openRooms(app: App, only?: GameId | 'board') {
         ? h('ul', { class: 'lines room-list' }, ...l.map((r) => row(r)))
         : h('p', { class: 'empty' }, '열린 방이 없어요. 첫 방을 만들어 보세요.'),
       h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { type: 'button', class: 'btn main grow', disabled: closed, onclick: () => openCreate(app, only === 'board' ? 'liar' : filter !== 'all' && filter !== 'board' ? filter : undefined) }, '방 만들기')),
+      store.ev.bots && !closed && filter !== 'all' && filter !== 'board'
+        ? h('div', { class: 'row' }, btn('혼자 연습하기 (봇과 바로 시작)', async () => void ((await practice(app, filter as GameId)) && s.close()), 'wide'))
+        : null,
     );
   };
   const row = (r: RoomSummary) => {
@@ -94,7 +100,8 @@ export function openCreate(app: App, preset?: GameId) {
       setTimeout(() => app.store.room?.phase === 'lobby' && openLobby(app), 60);
     }
   }, 'main wide');
-  s.body.append(...(preset ? [] : [pick]), title, opt, h('label', { class: 'check' }, priv, '비공개 (코드를 아는 사람만)'), go);
+  const solo = btn('혼자 연습하기 (봇과 바로 시작)', async () => void ((await practice(app, game, game === 'dig' ? { dig } : {})) && s.close()), 'wide');
+  s.body.append(...(preset ? [] : [pick]), title, opt, h('label', { class: 'check' }, priv, '비공개 (코드를 아는 사람만)'), go, ...(app.store.ev.bots ? [solo, h('p', { class: 'dim' }, '봇이 낀 판은 연습이라 포인트와 코인은 없어요.')] : []));
 }
 
 export function openLobby(app: App) {
@@ -118,6 +125,7 @@ export function openLobby(app: App) {
       h('div', { class: 'row between' }, h('span', { class: 'px' }, `${ps.length} / ${r.max}명`), h('span', { class: 'px dim' }, d.min > 1 ? `${d.min}명부터 시작` : '혼자서도 시작 가능')),
       h('div', { class: 'member-grid' }, ...r.members.map((m) => member(r, m, host))),
       hostOpts(r, host),
+      botRow(r, host),
       h('details', {}, h('summary', { class: 'sub' }, '게임 방법'), h('ul', { class: 'how' }, ...d.how.map((x) => h('li', {}, x)))),
       h(
         'div',
@@ -141,13 +149,25 @@ export function openLobby(app: App) {
       { class: `member ${m.ready || m.id === r.hostId ? 'ready' : ''} ${m.away ? 'away' : ''}` },
       p.canvas,
       h('span', {}, m.nickname),
-      h('span', { class: `tag ${m.id === r.hostId ? 'gold' : m.ready ? 'wait' : ''}` }, m.spectator ? '관전' : m.id === r.hostId ? '방장' : m.away ? '연결 끊김' : m.ready ? '준비' : gradeLabel(m.grade, m.gradeText)),
+      h('span', { class: `tag ${m.id === r.hostId ? 'gold' : m.ready ? 'wait' : ''}` }, m.bot ? '봇' : m.spectator ? '관전' : m.id === r.hostId ? '방장' : m.away ? '연결 끊김' : m.ready ? '준비' : gradeLabel(m.grade, m.gradeText)),
     );
     if (host && !mine)
       el.addEventListener('click', () => {
-        fill(el, h('span', {}, m.nickname), btn('방장 넘기기', () => void app.lv({ op: 'host', to: m.id }), 'sm'), btn('내보내기', () => void app.lv({ op: 'kick', id: m.id }), 'sm warn'));
+        fill(el, h('span', {}, m.nickname), m.bot ? null : btn('방장 넘기기', () => void app.lv({ op: 'host', to: m.id }), 'sm'), btn('내보내기', () => void app.lv({ op: 'kick', id: m.id }), 'sm warn'));
       }, { once: true });
     return el;
+  };
+  const botRow = (r: RoomView, host: boolean) => {
+    const n = r.members.filter((m) => m.bot).length;
+    if (!n && (!host || !store.ev.bots)) return null;
+    return h(
+      'div',
+      {},
+      host
+        ? h('div', { class: 'row between' }, h('span', {}, '연습 봇'), h('div', { class: 'row' }, btn('−', () => void app.lv({ op: 'bots', n: n - 1 }), 'sm'), h('b', { class: 'px' }, `${n}명`), btn('+', () => void app.lv({ op: 'bots', n: n + 1 }), 'sm')))
+        : null,
+      n ? h('p', { class: 'dim' }, '봇이 낀 판은 연습이라 포인트와 코인은 없어요. 사람이 들어오면 봇이 자리를 비켜요.') : null,
+    );
   };
   const hostOpts = (r: RoomView, host: boolean) => {
     if (r.game === 'hide') {

@@ -45,8 +45,6 @@ export interface PlayerInfo {
   /** 손에 든 음식 */
   food: FoodId | null;
   eating: boolean;
-  /** 온천에 들어가 있음 */
-  bath: boolean;
   /** 앉아 있는 좌석 */
   seat: string | null;
   /** 따라가는 상대 */
@@ -61,7 +59,7 @@ export interface PlayerInfo {
 
 /** 참가자 상태 일부 변경 */
 export type PlayerPatch = Partial<
-  Pick<PlayerInfo, 'food' | 'eating' | 'bath' | 'x' | 'y' | 'seat' | 'followId' | 'noPrank' | 'game' | 'vr'>
+  Pick<PlayerInfo, 'food' | 'eating' | 'x' | 'y' | 'seat' | 'followId' | 'noPrank' | 'game' | 'vr'>
 >;
 
 /** 위치 압축 표현: [id, x, y, dir, moving] */
@@ -97,8 +95,8 @@ export type SpectateResult =
 
 export type LeaveReason = 'left' | 'timeout';
 
-/** 상호작용 요청 (먹기·온천·좌석) */
-export type ActRequest = { t: 'eat' } | { t: 'bath'; on: boolean } | { t: 'sit'; seat: string } | { t: 'stand' };
+/** 상호작용 요청 (먹기·좌석) */
+export type ActRequest = { t: 'eat' } | { t: 'sit'; seat: string } | { t: 'stand' };
 export type ActResult = { ok: true } | { ok: false; reason: string };
 
 export type ChatChannel = 'all' | 'fire' | 'bench' | 'table';

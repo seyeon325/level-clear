@@ -94,7 +94,7 @@ export class Bot {
     return r;
   }
   async join(recover?: string): Promise<JoinResult> {
-    const r = await this.sock.timeout(8000).emitWithAck('join', { profile: { nickname: this.nick, grade: this.grade, look: this.no % 12, pass: this.no }, uid: this.uid, recover });
+    const r = await this.sock.timeout(8000).emitWithAck('join', { profile: { nickname: this.nick, grade: this.grade, look: this.no % 24, pass: this.no }, uid: this.uid, recover });
     return this.applyJoin(r);
   }
   async resume(token: string) {

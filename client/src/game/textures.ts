@@ -7,7 +7,7 @@ import { buildCrumb, buildFood, buildHeart, buildRippleSheet, buildStar, buildSt
 import { bakeGround, worldLightMap } from './art/ground';
 import { buildBalloon, buildDrop, buildEmote, buildHammer, buildImpact, buildPlane } from './art/social';
 import { EMOTES } from '../../../shared/social';
-import { BIG_TREE, buildDot, buildFlameSheet, buildGlow, buildProp, buildShadow, buildSparkle, ORNAMENTS, propTextureKey } from './art/props';
+import { BIG_TREE, buildDot, buildFlameSheet, buildGlow, buildPenguinSheet, buildProp, buildShadow, buildSparkle, ORNAMENTS, propTextureKey } from './art/props';
 import { PixelCanvas } from './art/pixel';
 import { P } from './art/palette';
 
@@ -100,10 +100,12 @@ export function registerStaticTextures(scene: Phaser.Scene) {
   addSheet(scene, 'flame', flame.canvas, flame.w, flame.h, flame.count);
   const ripple = buildRippleSheet();
   addSheet(scene, 'ripple', ripple.canvas, ripple.w, ripple.h, ripple.count);
+  const pg = buildPenguinSheet();
+  addSheet(scene, 'penguin', pg.canvas, pg.w, pg.h, pg.count);
   t.addCanvas('glow', buildGlow(64));
   t.addCanvas('glowWarm', buildGlow(64, '255,190,160'));
   t.addCanvas('glowCold', buildGlow(64, '190,225,255'));
-  t.addCanvas('night', worldLightMap())!.setFilter(Phaser.Textures.FilterMode.LINEAR);
+  t.addCanvas('night', worldLightMap());
   t.addCanvas('treeStar', buildTreeStar());
   t.addCanvas('treeDeco', decoCanvas);
   t.addCanvas('giftIcon', buildGiftIcon());
@@ -128,27 +130,7 @@ export function registerStaticTextures(scene: Phaser.Scene) {
   const anims = scene.anims;
   anims.create({ key: 'flame', frames: anims.generateFrameNumbers('flame', { start: 0, end: 3 }), frameRate: 9, repeat: -1 });
   anims.create({ key: 'ripple', frames: anims.generateFrameNumbers('ripple', { start: 0, end: 1 }), frameRate: 3, repeat: -1 });
-  // 카피바라: 눈을 천천히 감았다 떴다
-  anims.create({
-    key: 'capyBath',
-    frames: [
-      { key: 'prop-capyBath', frame: 0, duration: 2600 },
-      { key: 'prop-capyBath', frame: 1, duration: 300 },
-      { key: 'prop-capyBath', frame: 2, duration: 3400 },
-      { key: 'prop-capyBath', frame: 1, duration: 300 },
-    ],
-    frameRate: 10,
-    repeat: -1,
-  });
-  anims.create({
-    key: 'capyRest',
-    frames: [
-      { key: 'prop-capyRest', frame: 0, duration: 3200 },
-      { key: 'prop-capyRest', frame: 1, duration: 2200 },
-    ],
-    frameRate: 10,
-    repeat: -1,
-  });
+  anims.create({ key: 'penguin', frames: anims.generateFrameNumbers('penguin', { start: 0, end: 1 }), frameRate: 3, repeat: -1 });
 }
 
 /** 캐릭터 시트를 필요할 때 생성 */
@@ -189,16 +171,6 @@ export function ensureCharacter(scene: Phaser.Scene, look: number): string {
       repeat: -1,
     });
   }
-  // 온천: 노곤한 표정으로 살짝 출렁
-  scene.anims.create({
-    key: `${key}-relax`,
-    frames: [
-      { key, frame: 'e2', duration: 900 },
-      { key, frame: 'e5', duration: 900 },
-    ],
-    frameRate: 4,
-    repeat: -1,
-  });
   // 먹기: 냠 → 오물 반복
   scene.anims.create({
     key: `${key}-chew`,

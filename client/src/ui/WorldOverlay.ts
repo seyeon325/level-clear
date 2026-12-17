@@ -32,7 +32,7 @@ export interface CameraLike {
 }
 
 const HEAD_OFFSET = 20; // 발에서 머리 위까지(px, 월드 단위)
-const TALL_HATS = new Set(['bunny', 'crown', 'mushroom', 'catBeanie', 'frog', 'bear']);
+const TALL_HATS = new Set(['reindeer', 'snowman', 'elf', 'santa', 'tree', 'shako', 'halo', 'gift', 'pom', 'gradcap']);
 
 export class WorldOverlay {
   readonly root: HTMLDivElement;
@@ -62,7 +62,6 @@ export class WorldOverlay {
     el.classList.toggle('senior', info.role === 'senior');
     el.classList.toggle('junior', info.role === 'junior');
     el.classList.toggle('away', info.status === 'away');
-    el.classList.toggle('bathing', !!info.bath);
     el.replaceChildren();
     // [학년] 표시 — 색과 아이콘으로 선배/후배 구분
     const badge = document.createElement('span');
@@ -82,12 +81,6 @@ export class WorldOverlay {
       t.textContent = 'VR';
       t.title = 'VR PLAYER';
       el.append(t);
-    }
-    if (info.bath) {
-      const s = document.createElement('span');
-      s.className = 'plate-tag spring';
-      s.textContent = '온천';
-      el.append(s);
     }
     if (info.status === 'away') {
       const s = document.createElement('span');

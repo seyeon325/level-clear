@@ -9,6 +9,8 @@ import {
   GAME_BY_ID, HEAL_GOAL, type GameAct, type GameChat, type GameId, type GameResult, type Hand, type RoomOpts, type RoomPhase, type RoomSummary, type RoomView, type SpaceId,
 } from '../shared/level';
 import type { ActResult, Grade, MoveInput, ServerToClientEvents } from '../shared/protocol';
+import { BOT_FILL, BOT_NAMES, newMem, think, type BotMem } from './bots';
+import { LOOK_COUNT } from '../shared/constants';
 import { DigGame, DodgeGame, ExpoHall, HideGame, SnowGame, TerritoryGame } from './games/arena';
 import { fail, OK, type Engine, type GP, type Host, type Outcome } from './games/base';
 import { MafiaGame } from './games/mafia';
@@ -19,6 +21,8 @@ interface Member extends GP {
   ready: boolean;
   spectator: boolean;
   away: boolean;
+  /** 연습 봇이면 기억 상태 */
+  bot?: BotMem;
 }
 interface GRoom {
   id: number;
@@ -45,6 +49,8 @@ export interface RoomHooks {
   exitGame(playerId: number): void;
   /** 새 게임을 시작할 수 없는 이유 */
   startBlock(): string | null;
+  /** 연습 봇 허용 여부 */
+  botsOn(): boolean;
   finished(game: GameId, o: Outcome): void;
   healed(game: GameId, playerId: number): void;
   listChanged(): void;
@@ -59,7 +65,18 @@ export class RoomManager {
   private timer: NodeJS.Timeout;
   readonly expo: GRoom;
 
-  constructor(private hooks: RoomHooks) {
+  private nextBot = -1;
+  private hooks: RoomHooks;
+
+  constructor(hooks: RoomHooks) {
+    // 봇(음수 번호)은 받을 화면이 없음
+    this.hooks = {
+      ...hooks,
+      emitTo: (id, ...a) => id > 0 && hooks.emitTo(id, ...a),
+      volatileTo: (id, ...a) => id > 0 && hooks.volatileTo(id, ...a),
+      enterGame: (id, g) => id > 0 && hooks.enterGame(id, g),
+      exitGame: (id) => id > 0 && hooks.exitGame(id),
+    };
     this.expo = this.make('expo', '애프터 갤러리', 200, null, 0, {});
     this.expo.phase = 'playing';
     this.expo.engine = new ExpoHall(this.host(this.expo));
@@ -99,7 +116,7 @@ export class RoomManager {
   view(r: GRoom): RoomView {
     return {
       id: r.id, game: r.game, title: r.title, phase: r.phase, max: r.max, hostId: r.hostId, code: r.code, result: r.result, opts: r.opts,
-      members: r === this.expo ? [] : [...r.members.values()].map(({ id, nickname, grade, gradeText, look, ready, spectator, away }) => ({ id, nickname, grade, gradeText, look, ready, spectator, away })),
+      members: r === this.expo ? [] : [...r.members.values()].map(({ id, nickname, grade, gradeText, look, ready, spectator, away, bot }) => ({ id, nickname, grade, gradeText, look, ready, spectator, away, bot: bot ? true : undefined })),
     };
   }
   snapshotFor(pid: number): { room: RoomView | null; view: ReturnType<Engine['view']> | null } {
@@ -139,13 +156,14 @@ export class RoomManager {
         (only ?? all()).forEach((id) => this.hooks.emitTo(id, 'gc', msg));
       },
       correct: (id, x, y) => this.hooks.emitTo(id, 'cx', x, y),
-      healed: (id) => this.hooks.healed(r.game as GameId, id),
+      healed: (id) => !this.botsIn(r).length && this.hooks.healed(r.game as GameId, id),
       finish: (o) => {
         if (r.phase !== 'playing') return;
         r.phase = 'result';
         r.result = o.result;
-        for (const m of r.members.values()) m.ready = false;
-        this.hooks.finished(r.game as GameId, o);
+        for (const m of r.members.values()) m.ready = !!m.bot;
+        // 봇이 낀 판은 연습이므로 포인트·코인 없음
+        if (!this.botsIn(r).length) this.hooks.finished(r.game as GameId, o);
         this.push(r);
       },
     };
@@ -177,6 +195,8 @@ export class RoomManager {
       if (!e) continue;
       try {
         if (!e.over) e.tick(now, dt);
+        if (!e.over && r.phase === 'playing')
+          for (const m of r.members.values()) if (m.bot && !e.over) think(e, m.id, m.bot, now, dt, (t) => void this.chat(m.id, t));
         if (e.arena && r.members.size) {
           // 시야 제한이 없는 게임은 한 프레임을 모두에게 공유
           const shared = r.game !== 'hide' ? e.frame(null) : null;
@@ -235,8 +255,10 @@ export class RoomManager {
     if (this.of.has(pid)) return fail('먼저 지금 있는 방에서 나와주세요.');
     if (r.code && code !== r.code) return fail('입장 코드가 맞지 않아요.');
     const def = GAME_BY_ID[r.game as GameId];
-    const full = this.playersOf(r).length >= r.max;
     const running = r.phase === 'playing' && !def.healing;
+    // 자리가 없으면 봇이 비켜줌
+    if (!spectate && !running && this.playersOf(r).length >= r.max) this.dropBots(r, 1);
+    const full = this.playersOf(r).length >= r.max;
     const spec = spectate || running;
     if (!spec && full) return fail('방이 꽉 찼어요. 관전으로 들어갈 수 있어요.');
     if (spec && r.members.size - this.playersOf(r).length >= 20) return fail('관전 자리가 꽉 찼어요.');
@@ -282,12 +304,12 @@ export class RoomManager {
     if (wasPlaying) this.hooks.exitGame(pid);
     if (r === this.expo) return;
     if (r.hostId === pid) this.passHost(r);
-    if (!r.members.size) this.drop(r);
-    else if (r.phase === 'playing' && !this.playersOf(r).length) this.close(r.id, '참가자가 모두 나가서 방이 닫혔어요.');
+    if (![...r.members.values()].some((x) => !x.bot)) this.drop(r);
+    else if (r.phase === 'playing' && !this.playersOf(r).some((x) => !x.bot)) this.close(r.id, '참가자가 모두 나가서 방이 닫혔어요.');
     else this.push(r);
   }
   private passHost(r: GRoom) {
-    const next = this.playersOf(r).find((m) => !m.away) ?? this.playersOf(r)[0] ?? [...r.members.values()][0];
+    const next = this.playersOf(r).find((m) => !m.away && !m.bot) ?? this.playersOf(r).find((m) => !m.bot) ?? [...r.members.values()].find((m) => !m.bot);
     if (!next) return;
     r.hostId = next.id;
     next.ready = true;
@@ -324,13 +346,14 @@ export class RoomManager {
     const def = GAME_BY_ID[r.game as GameId];
     const ps = this.playersOf(r);
     if (ps.length < def.min) return fail(`${def.min}명부터 시작할 수 있어요. (지금 ${ps.length}명)`);
-    const wait = ps.filter((m) => m.id !== pid && !m.ready && !m.away);
+    const wait = ps.filter((m) => m.id !== pid && !m.ready && !m.away && !m.bot);
     if (!def.healing && wait.length) return fail(`아직 준비 중인 사람이 있어요: ${wait.map((m) => m.nickname).join(', ')}`);
     // 연결이 끊긴 사람은 빼고 시작
     for (const m of ps) if (m.away) this.leave(m.id, '연결이 끊긴 사이에 게임이 시작됐어요.');
     if (this.playersOf(r).length < def.min) return fail(`${def.min}명부터 시작할 수 있어요.`);
     const fromLobby = r.phase === 'lobby';
     r.engine?.stop();
+    for (const m of this.botsIn(r)) m.bot = newMem();
     r.phase = 'playing';
     r.result = null;
     r.engine = this.build(r);
@@ -352,17 +375,56 @@ export class RoomManager {
     r.engine = null;
     r.phase = 'lobby';
     r.result = null;
-    for (const m of r.members.values()) m.ready = m.id === r.hostId;
+    for (const m of r.members.values()) m.ready = m.id === r.hostId || !!m.bot;
     for (const m of r.members.values()) this.hooks.exitGame(m.id);
     this.push(r);
     return OK;
+  }
+
+  // ---------------------------------------------------------------- 연습 봇
+
+  private botsIn(r: GRoom) {
+    return [...r.members.values()].filter((m) => m.bot);
+  }
+  private dropBots(r: GRoom, n: number) {
+    for (const b of this.botsIn(r).slice(-n)) {
+      r.members.delete(b.id);
+      r.engine?.leave(b.id);
+    }
+  }
+  /** 방장이 봇 수를 정함 */
+  bots(pid: number, n: number): ActResult {
+    const r = this.roomOf(pid);
+    if (!r || r === this.expo || r.hostId !== pid) return fail('방장만 봇을 부를 수 있어요.');
+    if (r.phase !== 'lobby') return fail('대기실에서 부를 수 있어요.');
+    if (n > 0 && !this.hooks.botsOn()) return fail('지금은 연습 봇을 부를 수 없어요.');
+    const people = this.playersOf(r).length - this.botsIn(r).length;
+    const want = Math.max(0, Math.min(r.max - people, 11, Math.floor(n) || 0));
+    if (want < this.botsIn(r).length) this.dropBots(r, this.botsIn(r).length - want);
+    const used = new Set([...r.members.values()].map((m) => m.nickname));
+    const names = BOT_NAMES.filter((x) => !used.has(`${x} 봇`));
+    while (this.botsIn(r).length < want) {
+      const id = this.nextBot--;
+      const name = names.splice(Math.floor(Math.random() * names.length), 1)[0] ?? `${-id}번`;
+      r.members.set(id, { id, nickname: `${name} 봇`, look: Math.floor(Math.random() * LOOK_COUNT), grade: 0, gradeText: '연습', ready: true, spectator: false, away: false, bot: newMem() });
+    }
+    this.push(r);
+    return OK;
+  }
+  /** 혼자 바로 해보기: 비공개 방 + 봇 + 시작 */
+  practice(pid: number, game: GameId, opts: RoomOpts): ActResult {
+    if (!this.hooks.botsOn()) return fail('지금은 연습 봇을 부를 수 없어요.');
+    const a = this.create(pid, game, `${GAME_BY_ID[game]?.name ?? ''} 연습`, GAME_BY_ID[game]?.max ?? 1, true, opts);
+    if (!a.ok) return a;
+    const b = this.bots(pid, BOT_FILL[game] - 1);
+    return b.ok ? this.start(pid) : b;
   }
 
   give(pid: number, to: number): ActResult {
     const r = this.roomOf(pid);
     if (!r || r.hostId !== pid) return fail('방장만 할 수 있어요.');
     const m = r.members.get(to);
-    if (!m) return fail('방에 없는 사람이에요.');
+    if (!m || m.bot) return fail('방장을 넘길 수 없는 사람이에요.');
     r.hostId = to;
     m.ready = true;
     this.hooks.emitTo(to, 'info', '방장이 되었어요.');
@@ -373,6 +435,11 @@ export class RoomManager {
     const r = this.roomOf(pid);
     if (!r || r.hostId !== pid || r.phase === 'playing') return fail('대기 중에 방장만 할 수 있어요.');
     if (id === pid || !r.members.has(id)) return fail('방에 없는 사람이에요.');
+    if (r.members.get(id)!.bot) {
+      r.members.delete(id);
+      this.push(r);
+      return OK;
+    }
     this.leave(id, '방장이 방에서 내보냈어요.');
     return OK;
   }
@@ -425,7 +492,7 @@ export class RoomManager {
     if (v && r.hostId === pid && r.phase !== 'playing') {
       // 방장이 끊긴 채 대기실이 멈추지 않게 잠시 뒤 넘김
       setTimeout(() => {
-        if (this.rooms.has(r.id) && r.hostId === pid && m.away && r.members.size > 1) {
+        if (this.rooms.has(r.id) && r.hostId === pid && m.away && [...r.members.values()].some((x) => !x.bot && x.id !== pid)) {
           this.passHost(r);
           this.push(r);
         }

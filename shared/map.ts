@@ -18,14 +18,14 @@ export const T = {
   DECK: 6,
   STONE: 7,
   DIRT: 8,
-  /** 온천물 */
-  SPRING: 9,
+  /** 아이스링크 (걸어 들어가면 미끄러짐) */
+  ICE: 9,
 } as const;
 export type TileType = (typeof T)[keyof typeof T];
 
 export type PropKind =
   | 'pine' | 'pineTall' | 'pineSmall' | 'bush' | 'lamp' | 'bench' | 'sign' | 'campfire' | 'log' | 'tent' | 'lantern'
-  | 'banner' | 'door' | 'foodtruck' | 'bunting' | 'picnic' | 'capyBath' | 'capyRest' | 'bucket'
+  | 'banner' | 'door' | 'foodtruck' | 'bunting' | 'picnic' | 'candyCane' | 'sleigh' | 'skates'
   | 'bigTree' | 'house' | 'stall' | 'gifts' | 'snowman' | 'photoWall' | 'expo' | 'rpsObj' | 'rpsTable' | 'gate' | 'infoBoard' | 'woodpile' | 'rock';
 
 export interface Prop {
@@ -41,8 +41,6 @@ export interface Prop {
   label?: string;
   /** 바닥에 깔리는 장식 (항상 캐릭터 아래) */
   flat?: boolean;
-  /** 온천 안 소품 (온천 이동 충돌에만 적용) */
-  inBath?: boolean;
 }
 
 /** 건물·장소: 가까이 가면 오른쪽 아래에 버튼이 나타남 */
@@ -92,10 +90,8 @@ export interface WorldMap {
   zones: Zone[];
   places: Place[];
   collision: CollisionGrid;
-  /** 온천 안에서의 충돌 (물 안쪽만 이동 가능) */
-  bathGrid: CollisionGrid;
   spawn: { x: number; y: number; w: number; h: number };
-  spots: { spring: Spot; campfire: Spot; tree: Spot };
+  spots: { rink: Spot; campfire: Spot; tree: Spot };
   seats: Seat[];
 }
 
@@ -150,7 +146,8 @@ function buildMap(): WorldMap {
   ellipse(11, 39, 5.4, 4, T.DIRT); // 모닥불 쉼터
   ellipse(50, 38.6, 5.6, 4.2, T.DIRT); // 마피아 캠프
   roundRect(19, 36, 9, 6, 1.6, T.STONE); // 포토존
-  ellipse(36, 40.2, 5, 3.1, T.SPRING); // 노천온천
+  fill(35, 35, 2, 2, T.PATH);
+  roundRect(30, 37, 12, 7, 2.6, T.ICE); // 아이스링크
 
   // ------------------------------------------------------------ 소품
   const props: Prop[] = [];
@@ -229,22 +226,24 @@ function buildMap(): WorldMap {
   add({ kind: 'gate', x: px(64), y: px(38), foot: [86, 8] });
   add({ kind: 'snowman', x: px(69), y: px(40), foot: [14, 6] });
 
-  add({ kind: 'photoWall', x: px(23) + 8, y: px(37) + 10, foot: [120, 8] });
+  add({ kind: 'photoWall', x: px(23) + 8, y: px(37) + 10, foot: [140, 8] });
 
-  // 노천온천
-  add({ kind: 'capyBath', x: px(39) + 4, y: px(39) + 12, foot: [20, 8], inBath: true });
-  add({ kind: 'capyRest', x: px(30), y: px(41), foot: [22, 7] });
-  add({ kind: 'bucket', x: px(41) + 12, y: px(37) + 12, foot: [10, 5] });
-  add({ kind: 'lantern', x: px(31), y: px(37) + 6, foot: [4, 4] });
-  add({ kind: 'rock', x: px(41) + 8, y: px(42) + 4, foot: [18, 6] });
-  add({ kind: 'sign', x: px(33), y: px(36) + 4, foot: [4, 4], label: '노천온천' });
+  // 아이스링크
+  for (const [x, y] of [[px(30) - 2, px(37) + 2], [px(42) + 2, px(37) + 2], [px(30) - 2, px(43) + 8], [px(42) + 2, px(43) + 8]]) add({ kind: 'lamp', x, y, foot: [6, 4] });
+  add({ kind: 'skates', x: px(38) + 12, y: px(36) + 6, foot: [26, 6] });
+  add({ kind: 'sign', x: px(33), y: px(36) + 4, foot: [4, 4], label: '아이스링크' });
+
+  // 광장 입구 사탕 지팡이와 썰매
+  for (const [x, y] of [[px(26) - 4, px(21) - 4], [px(26) - 4, px(23) + 8], [px(46) + 4, px(21) - 4], [px(46) + 4, px(23) + 8], [px(35) - 6, px(29) + 10], [px(37) + 6, px(29) + 10]])
+    add({ kind: 'candyCane', x, y, foot: [5, 4], flip: x > px(36) });
+  add({ kind: 'sleigh', x: px(32), y: px(26) + 4, foot: [34, 8] });
 
   const trees: [number, number, PropKind][] = [
     [px(21) + 8, px(7), 'pineTall'], [px(51), px(7), 'pineTall'], [px(60), px(8), 'pine'],
     [px(22), px(18), 'pineTall'], [px(24) + 4, px(26), 'pine'], [px(47) + 8, px(18), 'pine'], [px(48), px(26) + 4, 'pineTall'],
     [px(4), px(26), 'pineTall'], [px(7), px(30), 'pine'], [px(15), px(27), 'pine'], [px(19), px(30), 'pineTall'], [px(23), px(31) + 8, 'pineSmall'],
     [px(30), px(31) + 4, 'pine'], [px(42), px(31) + 4, 'pine'], [px(52), px(27), 'pineTall'], [px(56), px(30), 'pine'], [px(65), px(27), 'pine'], [px(68), px(31), 'pineTall'],
-    [px(28) + 8, px(43), 'pine'], [px(42), px(37), 'pineSmall'], [px(18), px(44), 'pineTall'], [px(60), px(43), 'pineTall'], [px(67), px(43) + 8, 'pine'],
+    [px(28), px(43) + 8, 'pine'], [px(18), px(44), 'pineTall'], [px(60), px(43), 'pineTall'], [px(67), px(43) + 8, 'pine'],
   ];
   for (const [x, y, kind] of trees) add({ kind, x, y, foot: [10, 6] });
   for (const [x, y] of [
@@ -264,13 +263,10 @@ function buildMap(): WorldMap {
 
   // ------------------------------------------------------------ 충돌
   const collision = new CollisionGrid(WORLD_W, WORLD_H);
-  const bathGrid = new CollisionGrid(WORLD_W, WORLD_H);
-  bathGrid.data.fill(1);
   for (let j = 0; j < rows; j++)
     for (let i = 0; i < cols; i++) {
       const t = tiles[j * cols + i];
-      if (t === T.WALL || t === T.WATER || t === T.SPRING) collision.blockRect(px(i), px(j), TILE, TILE);
-      if (t === T.SPRING) bathGrid.clearRect(px(i), px(j), TILE, TILE);
+      if (t === T.WALL || t === T.WATER) collision.blockRect(px(i), px(j), TILE, TILE);
     }
   collision.blockRect(0, 0, px(2), WORLD_H);
   collision.blockRect(WORLD_W - px(2), 0, px(2), WORLD_H);
@@ -278,7 +274,7 @@ function buildMap(): WorldMap {
   for (const p of props) {
     if (!p.foot) continue;
     const [w, h] = p.foot;
-    (p.inBath ? bathGrid : collision).blockRect(p.x - w / 2, p.y - h, w, h);
+    collision.blockRect(p.x - w / 2, p.y - h, w, h);
   }
 
   // ------------------------------------------------------------ 장소
@@ -323,7 +319,7 @@ function buildMap(): WorldMap {
     zone('arena', '점령전 아레나', desc('arena'), 61, 14, 9, 8, 65),
     zone('campfire', '모닥불 쉼터', '통나무에 둘러앉아 쉬어요. 여기서 하는 채팅은 모닥불 주변 사람에게만 전달돼요.', 3, 35, 15, 9, 11, 43.6),
     zone('photo', '포토존', desc('photo'), 18, 35, 10, 8, 23.5, 42.6),
-    zone('spring', '노천온천', '눈 내리는 온천에 몸을 담그고 쉬어가요.', 29, 36, 14, 8, 36, 43.8),
+    zone('rink', '아이스링크', '얼음 위에서는 빨라지는 대신 바로 멈출 수 없어요.', 29, 36, 14, 8, 36, 44.6),
     zone('mafia', '마피아 캠프', desc('mafia'), 43, 35, 15, 9, 50, 43.2),
     zone('snow', '눈밭', desc('snow'), 59, 35, 11, 9, 64, 41.5),
     zone('plaza', '중앙 광장', '모두가 모이는 마을 한가운데. 마지막 엔딩도 여기서 함께해요.', 26, 15, 20, 14, 36, 29.4),
@@ -357,10 +353,10 @@ function buildMap(): WorldMap {
   }
 
   return {
-    seats, cols, rows, tiles, props, zones, places, collision, bathGrid,
+    seats, cols, rows, tiles, props, zones, places, collision,
     spawn: { x: px(30), y: px(25) + 8, w: px(12), h: px(2) },
     spots: {
-      spring: { x: px(36), y: px(40), r: 104 },
+      rink: { x: px(36), y: px(40) + 8, r: 104 },
       campfire: { x: fx, y: fy - 4, r: 72 },
       tree: { x: TREE.x, y: TREE.y + 4, r: 58 },
     },
@@ -407,17 +403,8 @@ export function gatherSpot(i: number): { x: number; y: number } {
   return WORLD.collision.nearest(x, y, 60) ?? randomSpawn();
 }
 
-/** 온천 가장자리(물에서 36px 이내)에 서 있는지 */
-export function nearSpringEdge(x: number, y: number) {
-  if (!nearSpot(WORLD.spots.spring, x, y)) return false;
-  for (let r = 0; r <= 36; r += 4)
-    for (let a = 0; a < 16; a++) {
-      const cx = x + Math.cos((a / 16) * Math.PI * 2) * r;
-      const cy = y - 3 + Math.sin((a / 16) * Math.PI * 2) * r;
-      if (tileAt(Math.floor(cx / TILE), Math.floor(cy / TILE)) === T.SPRING) return true;
-    }
-  return false;
-}
+/** 얼음 위인지 */
+export const onIce = (x: number, y: number) => tileAt(Math.floor(x / TILE), Math.floor((y - 2) / TILE)) === T.ICE;
 
 /** 스폰 영역에서 서 있을 수 있는 무작위 위치 */
 export function randomSpawn(rand: () => number = Math.random): { x: number; y: number } {

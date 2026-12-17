@@ -322,7 +322,7 @@ export class EndingShow {
           g.fillStyle = '#0c111c';
           g.fillRect(Math.round(x) - 5, Math.round(y) - 2, 10, 3);
           g.globalAlpha = 1;
-          g.drawImage(sheet(info.look), col * FRAME_W, 4 * FRAME_H, FRAME_W, FRAME_H, Math.round(x) - 8, Math.round(y - jump) - 24, FRAME_W, FRAME_H);
+          g.drawImage(sheet(info.look), col * FRAME_W, 4 * FRAME_H, FRAME_W, FRAME_H, Math.round(x) - FRAME_W / 2, Math.round(y - jump) - 24, FRAME_W, FRAME_H);
         } else drawChar(g, info.look, x, y, moving ? (x < TREE.x ? 3 : 2) : 1, moving, now);
       });
 

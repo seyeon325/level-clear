@@ -196,6 +196,7 @@ export function drawPixelText(
   let ctx = tmp.getContext('2d', { willReadFrequently: true })!;
   ctx.font = font;
   const w = Math.ceil(ctx.measureText(text).width) + 2;
+  if (w - 2 > pc.w) console.warn(`글자가 칸보다 큼: ${text} (${w - 2} > ${pc.w})`);
   // 위쪽 1~2px 이 잘리지 않도록 여유를 두고 그린 뒤 PAD 만큼 올려서 찍음
   const PAD = 3;
   const h = 16 + PAD;
@@ -210,11 +211,11 @@ export function drawPixelText(
   const x0 = Math.round(cx - w / 2);
   const col = hex(color);
   const sh = opts.shadow ? hex(opts.shadow) : 0;
-  const on = new Uint8Array(w * (h + 1));
+  const on = new Uint8Array(w * (h + 4));
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) on[j * w + i] = data[(j * w + i) * 4 + 3] > 100 ? 1 : 0;
   if (sh)
     for (let j = 0; j < h; j++)
-      for (let i = 0; i < w; i++) if (on[j * w + i] && !on[(j + 1) * w + i]) pc.set(x0 + i, y + j + 1 - PAD, sh);
+      for (let i = 0; i < w; i++) if (on[j * w + i] && !on[(j + 1) * w + i] && !on[(j + 2) * w + i] && !on[(j + 3) * w + i]) pc.set(x0 + i, y + j + 1 - PAD, sh);
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (on[j * w + i]) pc.set(x0 + i, y + j - PAD, col);
 }
 

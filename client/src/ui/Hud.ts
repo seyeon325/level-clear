@@ -74,7 +74,7 @@ export class Hud {
       store.on('room', () => this.drawRoom()),
       store.on('rooms', () => this.drawRoom()),
       store.on('notice', (t) => this.notice(t)),
-      store.on('fireQ', (q) => this.notice(q, 9000)),
+      store.on('fireQ', (q) => this.fireCard(q)),
       store.on('patch', () => this.updateChat()),
       store.on('event', () => this.drawRoom()),
     );
@@ -125,6 +125,31 @@ export class Hud {
     const on = !!r && r.game !== 'expo' && r.phase === 'lobby';
     this.roomChip.classList.toggle('hidden', !on);
     if (on) fill(this.roomChip, h('em', {}, GAME_BY_ID[r.game as GameId].name), `${r.members.filter((m) => !m.spectator).length}/${r.max}명 대기 중`);
+  }
+
+  /** 모닥불 질문 카드 (뽑은 사람과 둘러앉은 사람 모두에게) */
+  private fireEl: HTMLElement | null = null;
+  private fireCard(q: string) {
+    this.fireEl?.remove();
+    const el = h(
+      'div',
+      { class: 'fire-card', role: 'status' },
+      h('small', {}, '모닥불 질문'),
+      h('p', {}, q),
+      h('div', { class: 'row' }, btn('닫기', () => el.remove(), 'sm ghost'), btn('대답하기', () => (el.remove(), this.chat.open()), 'sm main')),
+    );
+    this.fireEl = el;
+    this.mid.append(el);
+    setTimeout(() => el.remove(), 20_000);
+  }
+  private fireBusy = false;
+  private async drawFireQ() {
+    if (this.fireBusy) return;
+    this.fireBusy = true;
+    const r = await this.app.net.req('fireQuestion', { next: true });
+    this.fireBusy = false;
+    if ('question' in r && r.question) this.fireCard(r.question);
+    else this.app.toast('모닥불에 조금 더 가까이 가주세요.');
   }
 
   notice(text: string, ms = 8000) {
@@ -180,8 +205,8 @@ export class Hud {
     const list: [string, string, () => void, string][] = [];
     if (!s.frozen) {
       if (s.following !== null) list.push(['unf', '따라가기 그만', () => a.net.socket.emit('unfollow'), '']);
-      if (s.bath) list.push(['bo', '온천에서 나가기', act({ t: 'bath', on: false }), 'main']);
-      else if (s.seated) {
+      if (s.seated) {
+        if (s.inFire) list.push(['fq', '모닥불 질문 뽑기', () => void this.drawFireQ(), '']);
         list.push(['up', '일어나기', act({ t: 'stand' }), '']);
         if (s.seated.kind === 'table') {
           if (s.food && !s.tableFood) list.push(['pl', '테이블에 놓기', () => void a.lv({ op: 'place' }), '']);
@@ -193,8 +218,7 @@ export class Hud {
         if (s.tableFull) list.push(['full', '자리가 찼어요', () => a.toast('다른 테이블을 이용해주세요.'), '']);
         if (s.seat) list.push([`s${s.seat.id}`, '앉기', act({ t: 'sit', seat: s.seat.id }), '']);
         if (s.food) list.push(['eat', foodDef(s.food)!.id === 'cocoa' ? '마시기' : '먹기', act({ t: 'eat' }), s.place ? '' : 'main']);
-        if (s.nearSpring) list.push(['bi', '온천 들어가기', act({ t: 'bath', on: true }), s.place ? '' : 'main']);
-        if (s.inFire && !s.place) list.push(['fq', '모닥불 질문 뽑기', async () => void (await a.net.req('fireQuestion', { next: true })), '']);
+        if (s.inFire && !s.place) list.push(['fq', '모닥불 질문 뽑기', () => void this.drawFireQ(), s.seat ? '' : 'main']);
         if (s.place) list.push([`pl${s.place.id}`, s.place.button, () => this.usePlace(s.place!), 'main']);
       }
     }

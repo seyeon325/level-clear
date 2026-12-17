@@ -13,6 +13,7 @@ const WORDS: Record<string, string> = {
 const ALL = Object.entries(WORDS).flatMap(([category, s]) => s.split(',').map((word) => ({ category, word })));
 let bag: { category: string; word: string }[] = [];
 
+export const wordsOf = (category: string) => WORDS[category]?.split(',') ?? ['눈사람'];
 export const WORD_COUNT = ALL.length;
 export function drawWord() {
   if (!bag.length) bag = [...ALL];
