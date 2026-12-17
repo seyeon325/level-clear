@@ -16,7 +16,7 @@ async function load(src: string) {
 }
 
 /** 4:5 사진 카드 (1080×1350) */
-export async function composePhoto(src: HTMLCanvasElement, frame: FrameKind, names: string): Promise<HTMLCanvasElement> {
+export async function composePhoto(src: HTMLCanvasElement, frame: FrameKind, names: string, at = { x: 0.5, y: 0.5 }): Promise<HTMLCanvasElement> {
   const W = 1080;
   const H = 1350;
   const c = document.createElement('canvas');
@@ -27,11 +27,14 @@ export async function composePhoto(src: HTMLCanvasElement, frame: FrameKind, nam
   g.fillStyle = expo ? '#ffffff' : '#222b39';
   g.fillRect(0, 0, W, H);
   const box = { x: 48, y: expo ? 150 : 48, w: W - 96, h: expo ? 980 : 1070 };
+  // 내 캐릭터가 가운데 오도록 자르기
   const s = Math.max(box.w / src.width, box.h / src.height);
   const sw = box.w / s;
   const sh = box.h / s;
-  g.imageSmoothingEnabled = false;
-  g.drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, box.x, box.y, box.w, box.h);
+  const cut = (p: number, v: number, full: number) => Math.round(Math.max(0, Math.min(full - v, p * full - v / 2)));
+  g.imageSmoothingEnabled = s < 1;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(src, cut(at.x, sw, src.width), cut(at.y, sh, src.height), sw, sh, box.x, box.y, box.w, box.h);
   if (expo) {
     let x = 48;
     for (const n of ['w-gawi', 'w-bawi', 'w-bo']) {
@@ -41,10 +44,6 @@ export async function composePhoto(src: HTMLCanvasElement, frame: FrameKind, nam
       g.imageSmoothingEnabled = true;
       g.drawImage(i, x, 44, w, 70);
       x += w + 26;
-    }
-    for (const [k, n] of ['i-scissors', 'i-rock', 'i-paper'].entries()) {
-      const i = await load(`/expo/${n}.png`);
-      if (i) g.drawImage(i, W - 48 - (3 - k) * 84, 42, 76, 76);
     }
     g.fillStyle = '#1b1b1b';
     g.font = '700 34px "Pretendard Variable", Pretendard, sans-serif';
@@ -73,7 +72,7 @@ export async function composePhoto(src: HTMLCanvasElement, frame: FrameKind, nam
   return c;
 }
 
-export function openPhotoResult(app: App, src: HTMLCanvasElement, frame: FrameKind) {
+export function openPhotoResult(app: App, src: HTMLCanvasElement, frame: FrameKind, at?: { x: number; y: number }) {
   // 지금 화면을 복사해 둠 (원본 캔버스는 계속 움직임)
   const still = document.createElement('canvas');
   still.width = src.width;
@@ -87,7 +86,7 @@ export function openPhotoResult(app: App, src: HTMLCanvasElement, frame: FrameKi
   let blob: Blob | null = null;
   const draw = async () => {
     fill(tabs, ...(['level', 'expo'] as const).map((k) => h('button', { type: 'button', class: cur === k ? 'on' : '', onclick: () => ((cur = k), void draw()) }, k === 'level' ? 'LEVEL CLEAR!' : '가위, 바위, 보')));
-    const c = await composePhoto(still, cur, app.store.pass?.nickname ?? '');
+    const c = await composePhoto(still, cur, app.store.pass?.nickname ?? '', at);
     blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/png'));
     if (!blob) return;
     if (url) URL.revokeObjectURL(url);

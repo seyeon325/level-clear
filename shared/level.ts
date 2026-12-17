@@ -87,7 +87,7 @@ export type ActivityId = 'vr' | 'msg' | 'qa' | `g:${GameId}`;
 export const ACTIVITY_IDS: ActivityId[] = ['vr', 'msg', 'qa', ...GAME_IDS.map((g) => `g:${g}` as ActivityId)];
 export const ACTIVITY_POINT = (a: ActivityId) => (a === 'vr' ? 2 : 1);
 export const ACTIVITY_NAME = (a: ActivityId): string =>
-  a === 'vr' ? 'VR 게임' : a === 'msg' ? '축하 메시지 · 작품 방명록' : a === 'qa' ? '선배님 Q&A' : GAME_BY_ID[a.slice(2) as GameId].name;
+  a === 'vr' ? 'VR 게임' : a === 'msg' ? '소원 트리 · 작품 방명록' : a === 'qa' ? '선배님 Q&A' : GAME_BY_ID[a.slice(2) as GameId].name;
 export const NEED_POINTS = 3;
 
 export function passStatus(acts: Iterable<ActivityId>) {
@@ -209,7 +209,7 @@ export const DEFAULT_SCHEDULE: ScheduleRow[] = [
   { time: '17:30', title: '웹 게임 라운지 · VR 자유 체험' },
   { time: '18:05', title: '활동 인증 · 경품 자격 최종 확인' },
   { time: '18:10', title: '럭키 드로우' },
-  { time: '18:22', title: '크리스마스 트리 메시지 엔딩' },
+  { time: '18:22', title: '소원 트리 점등 · 엔딩' },
   { time: '18:27', title: '단체 사진 · 폐회' },
   { time: '18:30', title: '뒤풀이 — 역전할머니맥주' },
 ];
@@ -350,7 +350,7 @@ export const DRAW_IDLE: DrawState = { phase: 'idle', rank: 3, startedAt: 0, winn
 export type EndingPhase = 'off' | 'soon' | 'expo' | 'montage' | 'works' | 'gather' | 'msgs' | 'tree' | 'fire' | 'title';
 export const ENDING_ORDER: EndingPhase[] = ['soon', 'expo', 'montage', 'works', 'gather', 'msgs', 'tree', 'fire', 'title'];
 export const ENDING_NAME: Record<EndingPhase, string> = {
-  off: '꺼짐', soon: '마지막 프로그램 안내', expo: '1. 전시 타이틀', montage: '1. 키비주얼 몽타주', works: '2. 작품과 방명록', gather: '3. 중앙 광장으로', msgs: '3. 축하 메시지', tree: '4. 트리 점등', fire: '4. 불꽃놀이', title: '5. 엔딩 크레딧',
+  off: '꺼짐', soon: '마지막 프로그램 안내', expo: '1. 전시 타이틀', montage: '1. 키비주얼 몽타주', works: '2. 작품과 방명록', gather: '3. 중앙 광장으로', msgs: '3. 소원 트리', tree: '4. 트리 점등', fire: '4. 불꽃놀이', title: '5. 엔딩 크레딧',
 };
 export interface EndingState {
   phase: EndingPhase;
@@ -460,6 +460,8 @@ export interface RoomView {
   members: RoomMember[];
   result: GameResult | null;
   opts: RoomOpts;
+  /** 바로 놀기 방: 사람이 모이면 자동으로 시작하는 시각 (서버 시각, 0 = 기다리는 중) */
+  autoAt?: number;
 }
 export interface RoomOpts {
   /** 숨바꼭질 술래 수 (0 = 자동) */
@@ -703,6 +705,8 @@ export type LvReq =
   | { op: 'opts'; opts: RoomOpts }
   | { op: 'again' }
   | { op: 'bots'; n: number }
+  /** 바로 놀기: 사람이 모인 방에 들어가고, 없으면 새로 엶 */
+  | { op: 'quick' }
   | { op: 'practice'; game: GameId; opts?: RoomOpts }
   | { op: 'gchat'; text: string }
   | { op: 'wishes' }

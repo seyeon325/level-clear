@@ -1,4 +1,4 @@
-/** 참가자 메뉴: 패스 · 가방 · 푸드코트 · 위시 트리 · Q&A · VR · 추첨 · 안내 · 설정 */
+/** 참가자 메뉴: 패스 · 가방 · 푸드코트 · 소원 트리 · Q&A · VR · 추첨 · 안내 · 설정 */
 import { FOODS, foodDef, gradeLabel } from '../../../shared/foods';
 import {
   ACTIVITY_NAME, ACTIVITY_POINT, ASK_MAX, BASE_ITEMS, GAMES, ITEM_INFO, NEED_POINTS, PRIZES, WISH_MAX, WISH_MIN, WISH_PER_PERSON, workImg,
@@ -143,12 +143,12 @@ function itemGrid(app: App) {
   );
 }
 
-// ------------------------------------------------------------------ 위시 트리
+// ------------------------------------------------------------------ 소원 트리
 
 export async function openTree(app: App) {
   const { store } = app;
-  const s = app.sheet('위시 트리', '메시지 한 장이 트리 장식 하나가 돼요');
-  const text = h('textarea', { class: 'field', maxlength: WISH_MAX * 2, placeholder: '선배님께 전하고 싶은 말', 'aria-label': '축하 메시지' });
+  const s = app.sheet('소원 트리', '하나 걸 때마다 장식이 하나씩 늘어요');
+  const text = h('textarea', { class: 'field', maxlength: WISH_MAX * 2, placeholder: '내년에 이루고 싶은 일', 'aria-label': '소원' });
   const cnt = h('span', { class: 'count' });
   const anon = h('input', { type: 'checkbox' });
   const msg = h('p', { class: 'err', role: 'status' });
@@ -175,7 +175,7 @@ export async function openTree(app: App) {
     const r = await app.net.lv(editing ? { op: 'wishEdit', id: editing, text: text.value, anon: anon.checked } : { op: 'wish', text: text.value, anon: anon.checked });
     send.disabled = false;
     msg.className = `err ${r.ok ? 'ok' : ''}`;
-    msg.textContent = r.ok ? (r.pending ? '운영진 확인 뒤에 트리에 걸려요.' : editing ? '고쳤어요.' : '트리에 걸었어요. 고마워요!') : r.reason;
+    msg.textContent = r.ok ? (r.pending ? '운영진 확인 뒤에 트리에 걸려요.' : editing ? '고쳤어요.' : '트리에 걸었어요.') : r.reason;
     if (!r.ok) return;
     text.value = '';
     editing = null;
@@ -190,7 +190,7 @@ export async function openTree(app: App) {
       list,
       ...mine.map((w) => row(w, true, w.pending ? '확인 중' : w.hidden ? '숨김' : '')),
       ...others.slice(0, 120).map((w) => row(w, false, '')),
-      !mine.length && !others.length ? h('li', { class: 'empty' }, '아직 걸린 메시지가 없어요. 첫 장식을 걸어주세요.') : null,
+      !mine.length && !others.length ? h('li', { class: 'empty' }, '아직 걸린 소원이 없어요. 첫 장식을 걸어주세요.') : null,
     );
   };
   const row = (w: Wish, my: boolean, tag: string) =>
@@ -222,7 +222,8 @@ export async function openTree(app: App) {
       ),
     );
   s.body.append(
-    h('p', { class: 'wish-intro' }, '4학년 선배님들의 새로운 시작을 응원해주세요.', h('br'), '함께했던 추억, 감사한 마음, 앞으로의 응원을 자유롭게 남겨주세요.'),
+    h('p', { class: 'wish-intro' }, '올해 좋았던 일이나 내년 소원을 적어 걸어주세요.', h('br'), '엔딩 때 트리에 불이 켜지면서 함께 공개돼요.'),
+    h('div', { class: 'row wish-start' }, ...['내년에는 ', '올해는 ', '선배님께 '].map((t) => btn(t.trim() + '…', () => ((text.value = t), upd(), text.focus()), 'sm ghost'))),
     text,
     h('div', { class: 'row between' }, h('label', { class: 'check' }, anon, '익명으로'), cnt),
     h('div', { class: 'row between' }, h('span', { class: 'dim grow' }, `${WISH_MIN}자 이상 · 한 사람 ${WISH_PER_PERSON}장`), send),
@@ -380,7 +381,7 @@ export function openInfo(app: App) {
         ? [scheduleList(app.store.ev.schedule)]
         : tab === 1
           ? [
-              h('ul', { class: 'how' }, h('li', {}, 'VR 게임 2포인트'), h('li', {}, '웹 게임 1포인트 — 서로 다른 게임마다'), h('li', {}, '축하 메시지 또는 작품 방명록 1포인트'), h('li', {}, '선배님 Q&A 1포인트')),
+              h('ul', { class: 'how' }, h('li', {}, 'VR 게임 2포인트'), h('li', {}, '웹 게임 1포인트 — 서로 다른 게임마다'), h('li', {}, '소원 트리 또는 작품 방명록 1포인트'), h('li', {}, '선배님 Q&A 1포인트')),
               h('div', { class: 'state-box' }, `${NEED_POINTS}포인트 이상 모으고, 메시지나 Q&A에 한 번 이상 참여하면 추첨에 들어가요. 이기고 지는 건 상관없어요.`),
             ]
           : GAMES.map((g) => h('div', {}, h('strong', {}, g.name), h('span', { class: 'dim' }, `  ${g.min === g.max ? g.max : `${g.min}~${g.max}`}명 · ${g.time}`), h('ul', { class: 'how' }, ...g.how.map((x) => h('li', {}, x)))))),
@@ -415,7 +416,7 @@ export function openMenu(app: App, o: { rooms: () => void; settings: () => void;
       { class: 'menu-grid' },
       go('플레이어 패스', () => openPass(app)),
       go('게임 방', o.rooms),
-      go('위시 트리', () => void openTree(app)),
+      go('소원 트리', () => void openTree(app)),
       go('선배님 Q&A', () => void openQa(app)),
       go('졸업전시 작품', () => document.dispatchEvent(new CustomEvent('open-works'))),
       go('VR 신청', () => openVr(app)),

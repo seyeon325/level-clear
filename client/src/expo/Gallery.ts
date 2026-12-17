@@ -42,7 +42,7 @@ function bakeHall() {
         R(x + a + 8, y + 6, 12, 1, '#c0b097');
       }
     // 관람 동선 화살표
-    for (const [x, y] of [[120, 244], [280, 244], [600, 244], [760, 244], [120, 380], [760, 380]]) {
+    for (const [x, y] of [[120, 244], [280, 244], [600, 244], [760, 244], [70, 380], [760, 380]]) {
       R(x, y, 10, 2, CYAN);
       R(x + 7, y - 2, 2, 6, CYAN);
       R(x + 9, y - 1, 2, 4, CYAN);
@@ -113,13 +113,6 @@ function bakeHall() {
     rug(4, '#1c1838');
     rug(12, CYAN);
     rug(20, '#f6f3ea');
-    // 서는 자리 발자국
-    for (const x of [182, 206, 230]) {
-      R(x, 468, 3, 5, '#1c1838');
-      R(x + 5, 468, 3, 5, '#1c1838');
-      R(x, 475, 3, 2, '#1c1838');
-      R(x + 5, 475, 3, 2, '#1c1838');
-    }
   });
 }
 
@@ -171,6 +164,18 @@ export class GalleryArena extends ArenaView {
     this.photoMode = on;
     this.setActs([]);
   }
+  /** 포토존 사진: 무대 정면. 무대 밖에 있으면 가장 가까운 무대 위 자리에 세움 */
+  portrait() {
+    const { x, y } = this.me;
+    this.me.x = Math.max(150, Math.min(270, x));
+    this.me.y = Math.max(464, Math.min(484, y));
+    try {
+      return this.shoot(128, 368, 164, 163, 6);
+    } finally {
+      this.me.x = x;
+      this.me.y = y;
+    }
+  }
   protected canStand(x: number, y: number) {
     return EXPO.grid.canStand(x, y);
   }
@@ -187,7 +192,7 @@ export class GalleryArena extends ArenaView {
     const f = frameAt(x, y);
     if (f !== null && this.works[f]) this.setActs([{ key: `w${f}`, label: '작품 보기', fn: () => this.hooks.work(f), cls: 'main' }]);
     else if (near(EXPO.title, 60) || near(EXPO.intro, 50)) this.setActs([{ key: 'in', label: '전시 소개', fn: this.hooks.intro, cls: 'main' }]);
-    else if (near(EXPO.photo, 60)) this.setActs([{ key: 'ph', label: '사진 찍기', fn: this.hooks.photo, cls: 'main' }]);
+    else if (near(EXPO.photo, 92)) this.setActs([{ key: 'ph', label: '사진 찍기', fn: this.hooks.photo, cls: 'main' }]);
     else if (near(EXPO.table, 60)) this.setActs([{ key: 'rp', label: '가위바위보 하기', fn: () => void this.rps(), cls: 'main' }]);
     else if (near(EXPO.exit, 40)) this.setActs([{ key: 'ex', label: '마을로 나가기', fn: () => void this.app.lv({ op: 'leave' }), cls: 'main' }]);
     else this.setActs([]);
@@ -268,7 +273,7 @@ export class GalleryArena extends ArenaView {
     }
   }
   protected items(): Item[] {
-    return EXPO.props.map((p) => ({
+    return EXPO.props.filter((p) => !this.shooting || (p.k !== 'cam' && p.k !== 'post')).map((p) => ({
       y: p.y,
       draw: (g) => {
         if (p.k === 'bench') g.drawImage(this.bench, Math.round(p.x - this.bench.width / 2), p.y - this.bench.height);
@@ -523,7 +528,7 @@ export class Gallery {
       btn('닫기', done, ''),
       btn('찰칵', () => {
         sfx('shutter');
-        const src = this.arena.snapshot();
+        const src = this.arena.portrait();
         done();
         openPhotoResult(this.app, src, 'expo');
       }, 'main big'),

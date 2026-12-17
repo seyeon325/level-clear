@@ -110,6 +110,7 @@ export function openLobby(app: App) {
   if (!r0 || r0.game === 'expo') return;
   const s = app.sheet(r0.title, GAME_BY_ID[r0.game].name);
   const prev = new Map<number, CharacterPreview>();
+  const autoText = (r: RoomView) => (r.autoAt ? `${Math.max(0, Math.ceil((r.autoAt - store.serverNow()) / 1000))}초 뒤 자동으로 시작해요` : `${GAME_BY_ID[r.game as GameId].min}명이 모이면 자동으로 시작해요`);
   const draw = () => {
     const r = store.room;
     if (!r || r.id !== r0.id || r.phase !== 'lobby') return void s.close();
@@ -125,6 +126,7 @@ export function openLobby(app: App) {
       h('div', { class: 'row between' }, h('span', { class: 'px' }, `${ps.length} / ${r.max}명`), h('span', { class: 'px dim' }, d.min > 1 ? `${d.min}명부터 시작` : '혼자서도 시작 가능')),
       h('div', { class: 'member-grid' }, ...r.members.map((m) => member(r, m, host))),
       hostOpts(r, host),
+      r.autoAt !== undefined ? h('p', { class: 'auto-start', role: 'status' }, autoText(r)) : null,
       botRow(r, host),
       h('details', {}, h('summary', { class: 'sub' }, '게임 방법'), h('ul', { class: 'how' }, ...d.how.map((x) => h('li', {}, x)))),
       h(
@@ -181,5 +183,9 @@ export function openLobby(app: App) {
     return null;
   };
   draw();
-  whileOpen(s, [store.on('room', draw), () => prev.forEach((p) => p.destroy())]);
+  const auto = setInterval(() => {
+    const el = s.body.querySelector('.auto-start');
+    if (el && store.room) el.textContent = autoText(store.room);
+  }, 500);
+  whileOpen(s, [store.on('room', draw), () => clearInterval(auto), () => prev.forEach((p) => p.destroy())]);
 }

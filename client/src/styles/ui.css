@@ -829,6 +829,38 @@ textarea.field {
   font-style: normal;
   color: var(--light-l);
 }
+.quick-chip {
+  min-height: 40px;
+  padding: 4px 16px;
+  font-family: var(--pixel);
+  font-size: 12px;
+  color: #2a1f12;
+  background: var(--light);
+  box-shadow: inset -2px -2px 0 var(--light-d), inset 2px 2px 0 var(--light-l);
+}
+.call-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px 8px 14px;
+  background: #222b39;
+  --wood: var(--light);
+  box-shadow: var(--edge);
+}
+.call-card b,
+.call-card small {
+  display: block;
+}
+.call-card b {
+  font: 12px var(--pixel);
+  color: var(--light-l);
+}
+.auto-start {
+  margin: 10px 0;
+  font-family: var(--pixel);
+  font-size: 12px;
+  color: var(--light-l);
+}
 .notice {
   max-width: 420px;
   padding: 10px 14px;

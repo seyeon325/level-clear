@@ -59,7 +59,7 @@ export abstract class Engine {
     return fail('지금은 할 수 없어요.');
   }
   move(_id: number, _m: MoveInput) {}
-  /** 초당 15회 */
+  /** 초당 TICK_HZ 회 */
   tick(_now: number, _dt: number) {}
   /** 아레나 프레임 (null = 보낼 것 없음) */
   frame(_viewer: number | null): { p: ArenaState[]; x?: number[][] } | null {
@@ -107,6 +107,8 @@ export interface Mover {
   dist: number;
   win: number;
   count: number;
+  /** 쌓인 이동 허용 거리 */
+  budget?: number;
 }
 
 export abstract class ArenaEngine extends Engine {
@@ -152,11 +154,13 @@ export abstract class ArenaEngine extends Engine {
     const dt = Math.min(1, (now - m.lastAt) / 1000);
     m.lastAt = now;
     const d = Math.hypot(x - m.x, y - m.y);
-    if (sp <= 0 || d > sp * dt * 1.6 + 16 || !this.canStand(id, x, y)) {
+    m.budget = Math.min(sp * 1.6 + 16, (m.budget ?? 16) + sp * dt * 1.6);
+    if (sp <= 0 || d > m.budget || !this.canStand(id, x, y)) {
       if (d > 0.5) this.host.correct(id, m.x, m.y);
       m.moving = false;
       return;
     }
+    m.budget = Math.max(16, m.budget - d);
     const from = { x: m.x, y: m.y };
     m.x = x;
     m.y = y;

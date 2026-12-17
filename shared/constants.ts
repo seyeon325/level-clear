@@ -6,11 +6,12 @@ export const WORLD_W = MAP_COLS * TILE; // 1152px
 export const WORLD_H = MAP_ROWS * TILE; // 736px
 
 /** 서버가 위치를 브로드캐스트하는 주기 */
-export const TICK_HZ = 15;
+export const TICK_HZ = 20;
 /** 클라이언트가 자기 위치를 보내는 주기 */
-export const SEND_HZ = 15;
-/** 원격 캐릭터 보간 지연 (네트워크 흔들림 흡수용) */
-export const INTERP_DELAY_MS = 140;
+export const SEND_HZ = 20;
+/** 원격 캐릭터 보간 지연의 최소·최대. 네트워크가 흔들리는 만큼만 늘어남 */
+export const INTERP_MIN_MS = 100;
+export const INTERP_MAX_MS = 320;
 
 /** 캐릭터 이동 속도 (px/s) */
 export const MOVE_SPEED = 92;

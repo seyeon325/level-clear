@@ -282,7 +282,7 @@ function buildMap(): WorldMap {
   const north = px(11) + 8;
   const mid = px(20) + 8;
   const places: Place[] = [
-    { id: 'tree', name: '위시 트리', en: 'WISH TREE', desc: '4학년 선배님들께 축하 메시지를 남겨요.', action: 'tree', button: '축하 메시지 남기기', x: TREE.x, y: TREE.y + 4, r: 58 },
+    { id: 'tree', name: '소원 트리', en: 'WISH TREE', desc: '올해 좋았던 일과 내년 소원을 걸어요.', action: 'tree', button: '소원 걸기', x: TREE.x, y: TREE.y + 4, r: 58 },
     { id: 'expo', name: '졸업전시 애프터 갤러리', en: 'AFTER GALLERY', desc: '2026 졸업전시 《가위, 바위, 보》. 작품을 걸어 다니며 보고 방명록을 남겨요.', action: 'expo', button: '전시장 들어가기', x: px(36), y: px(12) + 6, r: 44 },
     { id: 'rps', name: '가위바위보 테이블', en: 'ROCK PAPER SCISSORS', desc: GAME_BY_ID.rps.desc, action: 'room', game: 'rps', button: '가위바위보 방 보기', x: px(31), y: px(15) - 4, r: 30 },
     { id: 'info', name: '행사 안내판', en: 'INFORMATION', desc: '오늘의 시간표와 마을 안내를 볼 수 있어요.', action: 'info', button: '안내판 보기', x: px(28), y: px(24) + 12, r: 28 },

@@ -94,7 +94,7 @@ export class WorldScene extends Phaser.Scene {
     this.buildWorld();
 
     const cam = this.cameras.main;
-    cam.setRoundPixels(true);
+    cam.setRoundPixels(false); // 아래 followSelf 에서 화면 1px 단위로 직접 맞춤
     cam.setBackgroundColor('#1b2433');
     if (this.ctx.mode === 'player') cam.setBounds(0, 0, WORLD_W, WORLD_H);
     this.applyZoom();
@@ -361,8 +361,8 @@ export class WorldScene extends Phaser.Scene {
     if (isSelf) {
       this.self = a;
       const cam = this.cameras.main;
-      cam.startFollow(a.sprite, true, 0.14, 0.14);
       cam.centerOn(a.x, a.y);
+      this.camAt = null;
     }
     if (animate) a.popIn();
   }
@@ -501,7 +501,7 @@ export class WorldScene extends Phaser.Scene {
     } else {
       cam.setBounds(0, 0, WORLD_W, WORLD_H);
       this.applyZoom();
-      if (this.self) cam.startFollow(this.self.sprite, true, 0.14, 0.14);
+      this.camAt = null;
     }
   }
 
@@ -572,8 +572,27 @@ export class WorldScene extends Phaser.Scene {
 
     if (this.ctx.mode === 'screen') this.updateScreenCamera(dt);
     else if (this.focus) this.updatePlayerFocus(dt);
-    else this.focusZoom = 0;
+    else {
+      this.focusZoom = 0;
+      this.followSelf(dt);
+    }
+  }
 
+  private camAt: { x: number; y: number } | null = null;
+  /** 내 캐릭터 따라가기: 프레임 속도와 무관하게 부드럽게, 화면 픽셀에 딱 맞춰 떨림 방지 */
+  private followSelf(dt: number) {
+    if (!this.self) return;
+    const cam = this.cameras.main;
+    const { x, y } = this.self.sprite;
+    if (!this.camAt || Math.hypot(this.camAt.x - x, this.camAt.y - y) > 400) this.camAt = { x, y };
+    const k = 1 - Math.exp(-10 * dt);
+    this.camAt.x += (x - this.camAt.x) * k;
+    this.camAt.y += (y - this.camAt.y) * k;
+    const z = cam.zoom;
+    const left = (p: number, v: number, full: number) => Math.round((v >= full ? (full - v) / 2 : Math.max(0, Math.min(full - v, p - v / 2))) * z) / z;
+    const vw = cam.width / z;
+    const vh = cam.height / z;
+    cam.setScroll(left(this.camAt.x, vw, WORLD_W) - cam.width / 2 + vw / 2, left(this.camAt.y, vh, WORLD_H) - cam.height / 2 + vh / 2);
   }
 
   /** 지금 속도 (얼음 위에서는 관성으로 이어짐) */
@@ -886,6 +905,11 @@ export class WorldScene extends Phaser.Scene {
     return this.self ? { x: this.self.x, y: this.self.y } : null;
   }
   /** 다음 프레임의 화면을 이미지로 (사진 찍기) */
+  /** 화면에서 내 캐릭터가 있는 자리 (0~1) */
+  selfOnScreen() {
+    const v = this.cameras.main.worldView;
+    return this.self ? { x: (this.self.x - v.x) / v.width, y: (this.self.y - 18 - v.y) / v.height } : { x: 0.5, y: 0.5 };
+  }
   snapshot(): Promise<HTMLImageElement> {
     return new Promise((res) => this.game.renderer.snapshot((img) => res(img as HTMLImageElement)));
   }

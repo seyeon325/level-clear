@@ -1,6 +1,6 @@
 /** 마을 화면 위의 조작 UI — 화면을 가리지 않게 최소한만 */
 import { foodDef } from '../../../shared/foods';
-import { GAME_BY_ID, NEED_POINTS, type GameId } from '../../../shared/level';
+import { GAME_BY_ID, NEED_POINTS, PLAY_MODES, type GameId, type RoomSummary } from '../../../shared/level';
 import { WORLD, type Place, type Zone } from '../../../shared/map';
 import type { InputController } from '../game/InputController';
 import type { InteractState } from '../game/scenes/WorldScene';
@@ -28,6 +28,10 @@ export class Hud {
   private acts = h('div', { class: 'hud-acts' });
   private mid = h('div', { class: 'hud-mid' });
   private zoneEl: HTMLElement | null = null;
+  /** 혼자 있는 사람도 한 번에 게임에 들어가게 */
+  private quickBtn = h('button', { type: 'button', class: 'quick-chip hidden', onclick: async () => {
+    if (await this.app.lv({ op: 'quick' })) openLobby(this.app);
+  } }, '바로 놀기');
   private roomChip = h('button', { type: 'button', class: 'room-chip hidden', onclick: () => openLobby(this.app) });
   private passChip = h('button', { type: 'button', class: 'pass-chip', 'aria-label': '내 플레이어 패스', onclick: () => openPass(this.app) });
   private bagBtn: HTMLButtonElement;
@@ -46,7 +50,7 @@ export class Hud {
       if (this.input) this.input.enabled = !open;
       this.el.classList.toggle('chatting', open);
     });
-    this.mid.append(this.roomChip);
+    this.mid.append(this.roomChip, this.quickBtn);
     this.el = h(
       'div',
       { class: 'hud' },
@@ -72,7 +76,7 @@ export class Hud {
     this.unsubs.push(
       store.on('pass', () => this.drawPass()),
       store.on('room', () => this.drawRoom()),
-      store.on('rooms', () => this.drawRoom()),
+      store.on('rooms', (l) => (this.drawRoom(), this.recruit(l))),
       store.on('notice', (t) => this.notice(t)),
       store.on('fireQ', (q) => this.fireCard(q)),
       store.on('patch', () => this.updateChat()),
@@ -124,7 +128,39 @@ export class Hud {
     const r = this.app.store.room;
     const on = !!r && r.game !== 'expo' && r.phase === 'lobby';
     this.roomChip.classList.toggle('hidden', !on);
+    const { ev } = this.app.store;
+    this.quickBtn.classList.toggle('hidden', !!r || ev.roomsLocked || !PLAY_MODES.includes(ev.mode));
     if (on) fill(this.roomChip, h('em', {}, GAME_BY_ID[r.game as GameId].name), `${r.members.filter((m) => !m.spectator).length}/${r.max}명 대기 중`);
+  }
+
+  /** 새로 열린 방 알림: 같은 방은 한 번만, 너무 자주 뜨지 않게 */
+  private known: Set<number> | null = null;
+  private callAt = 0;
+  private callEl: HTMLElement | null = null;
+  private recruit(l: RoomSummary[]) {
+    const open = l.filter((r) => r.phase === 'lobby' && !r.locked && r.count < r.max);
+    const first = !this.known;
+    const known = (this.known ??= new Set());
+    const fresh = open.filter((r) => !known.has(r.id));
+    for (const r of fresh) known.add(r.id);
+    if (this.callEl && !open.some((r) => String(r.id) === this.callEl!.dataset.id)) this.callEl.remove();
+    const r = fresh.at(-1);
+    if (first || !r || this.app.store.room || Date.now() - this.callAt < 8000) return;
+    this.callAt = Date.now();
+    this.callEl?.remove();
+    const el = h(
+      'div',
+      { class: 'call-card', role: 'status' },
+      h('div', {}, h('b', {}, GAME_BY_ID[r.game].name), h('small', {}, `${r.members[0] ?? ''}님이 같이 할 사람을 찾아요`)),
+      btn('참가', async () => {
+        el.remove();
+        if (await this.app.lv({ op: 'join', room: r.id })) openLobby(this.app);
+      }, 'sm main'),
+    );
+    el.dataset.id = String(r.id);
+    this.callEl = el;
+    this.mid.append(el);
+    setTimeout(() => el.remove(), 12_000);
   }
 
   /** 모닥불 질문 카드 (뽑은 사람과 둘러앉은 사람 모두에게) */

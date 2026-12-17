@@ -24,6 +24,10 @@ interface Member extends GP {
   /** 연습 봇이면 기억 상태 */
   bot?: BotMem;
 }
+/** 바로 놀기로 열리는 게임: 규칙이 쉽고 여럿이 바로 할 수 있는 것 */
+const QUICK: GameId[] = ['territory', 'dodge', 'hide', 'rps'];
+const AUTO_MS = 15_000 / Math.max(1, Number(process.env.GAME_FAST) || 1);
+
 interface GRoom {
   id: number;
   game: SpaceId;
@@ -38,6 +42,8 @@ interface GRoom {
   opts: RoomOpts;
   emptyAt: number;
   lastTick: number;
+  /** 바로 놀기로 열린 방이면 자동 시작 시각 (0 = 인원 대기) */
+  autoAt?: number;
 }
 
 export interface RoomHooks {
@@ -115,7 +121,7 @@ export class RoomManager {
   }
   view(r: GRoom): RoomView {
     return {
-      id: r.id, game: r.game, title: r.title, phase: r.phase, max: r.max, hostId: r.hostId, code: r.code, result: r.result, opts: r.opts,
+      id: r.id, game: r.game, title: r.title, phase: r.phase, max: r.max, hostId: r.hostId, code: r.code, result: r.result, opts: r.opts, autoAt: r.autoAt,
       members: r === this.expo ? [] : [...r.members.values()].map(({ id, nickname, grade, gradeText, look, ready, spectator, away, bot }) => ({ id, nickname, grade, gradeText, look, ready, spectator, away, bot: bot ? true : undefined })),
     };
   }
@@ -192,6 +198,7 @@ export class RoomManager {
       const dt = Math.min(0.2, (now - r.lastTick) / 1000);
       r.lastTick = now;
       const e = r.engine;
+      if (r.autoAt !== undefined && r.phase === 'lobby') this.autoStart(r, now);
       if (!e) continue;
       try {
         if (!e.over) e.tick(now, dt);
@@ -412,6 +419,50 @@ export class RoomManager {
     return OK;
   }
   /** 혼자 바로 해보기: 비공개 방 + 봇 + 시작 */
+  /** 바로 놀기: 가장 많이 모인 공개 방으로, 없으면 게임을 돌아가며 새 방 */
+  quick(pid: number): ActResult {
+    const block = this.hooks.startBlock();
+    if (block) return fail(block);
+    if (this.of.has(pid)) return fail('먼저 지금 있는 방에서 나와주세요.');
+    const real = (r: GRoom) => this.playersOf(r).filter((m) => !m.bot).length;
+    const open = [...this.rooms.values()]
+      .filter((r) => r !== this.expo && r.phase === 'lobby' && !r.code && QUICK.concat('mafia', 'liar').includes(r.game as GameId) && real(r) < r.max)
+      .sort((a, b) => real(b) - real(a));
+    for (const r of open) {
+      if (!this.join(pid, r.id, undefined, false).ok) continue;
+      r.members.get(pid)!.ready = true;
+      this.push(r);
+      return OK;
+    }
+    const game = QUICK[this.quickN++ % QUICK.length];
+    const ok = this.create(pid, game, `바로 놀기 · ${GAME_BY_ID[game].name}`, GAME_BY_ID[game].max, false, {});
+    if (!ok.ok) return ok;
+    const r = this.roomOf(pid)!;
+    r.autoAt = 0;
+    this.push(r);
+    return OK;
+  }
+  private quickN = 0;
+  private autoStart(r: GRoom, now: number) {
+    const n = this.playersOf(r).filter((m) => !m.away).length;
+    const go = n >= GAME_BY_ID[r.game as GameId].min && !this.hooks.startBlock();
+    if (!go) {
+      if (r.autoAt) (r.autoAt = 0), this.push(r);
+      return;
+    }
+    if (!r.autoAt) {
+      r.autoAt = now + AUTO_MS;
+      this.push(r);
+    } else if (now >= r.autoAt) {
+      r.autoAt = 0;
+      // 사람만으로 충분하면 봇은 빠짐 (봇이 낀 판은 포인트가 없으므로)
+      const bots = this.botsIn(r).length;
+      if (bots && n - bots >= GAME_BY_ID[r.game as GameId].min) this.dropBots(r, bots);
+      for (const m of r.members.values()) m.ready = true;
+      this.start(r.hostId);
+    }
+  }
+
   practice(pid: number, game: GameId, opts: RoomOpts): ActResult {
     if (!this.hooks.botsOn()) return fail('지금은 연습 봇을 부를 수 없어요.');
     const a = this.create(pid, game, `${GAME_BY_ID[game]?.name ?? ''} 연습`, GAME_BY_ID[game]?.max ?? 1, true, opts);

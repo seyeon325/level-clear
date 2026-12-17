@@ -30,7 +30,7 @@ const put = (k: string, v: string | null) => {
   }
 };
 const hm = (t: number) => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
-const TABS = ['진행', '플레이어', '게임 방', '축하 메시지', 'Q&A', 'VR', '럭키 드로우', '졸업전시', '엔딩', '자료'] as const;
+const TABS = ['진행', '플레이어', '게임 방', '소원 트리', 'Q&A', 'VR', '럭키 드로우', '졸업전시', '엔딩', '자료'] as const;
 type Tab = (typeof TABS)[number];
 interface SavedBackup {
   at: number;
@@ -125,7 +125,7 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
     );
   };
   const drawNav = () => {
-    const c: Partial<Record<Tab, number>> = { 플레이어: info.passes.length, '게임 방': info.rooms.length, '축하 메시지': info.wishes.length, 'Q&A': info.questions.filter((q) => q.no !== null && !q.hidden).length, VR: store.ev.vr.queue.length, '럭키 드로우': info.passes.filter((p) => p.eligible).length, 졸업전시: info.workNotes.length };
+    const c: Partial<Record<Tab, number>> = { 플레이어: info.passes.length, '게임 방': info.rooms.length, '소원 트리': info.wishes.length, 'Q&A': info.questions.filter((q) => q.no !== null && !q.hidden).length, VR: store.ev.vr.queue.length, '럭키 드로우': info.passes.filter((p) => p.eligible).length, 졸업전시: info.workNotes.length };
     fill(nav, ...TABS.map((t) => h('button', { type: 'button', class: t === tab ? 'on' : '', onclick: () => {
       tab = t;
       history.replaceState(null, '', `#${encodeURIComponent(t)}`);
@@ -155,7 +155,7 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
       }), row(b('줄 추가', () => (rows.push({ time: '', title: '' }), paint())), b('시간표 저장', () => run({ op: 'schedule', rows }, '시간표를 저장했어요'), 'main')));
       paint();
       return [
-        h('div', { class: 'ad-nums' }, ...([['지금 접속', e.online], ['등록 패스', info.passes.length], ['경품 자격', info.passes.filter((p) => p.eligible && !p.excluded).length], ['축하 메시지', info.wishes.length], ['작품 방명록', info.workNotes.length], ['게임 중인 방', playing().length]] as [string, number][]).map(([k, v]) => h('div', {}, h('b', {}, String(v)), k))),
+        h('div', { class: 'ad-nums' }, ...([['지금 접속', e.online], ['등록 패스', info.passes.length], ['경품 자격', info.passes.filter((p) => p.eligible && !p.excluded).length], ['소원 트리', info.wishes.length], ['작품 방명록', info.workNotes.length], ['게임 중인 방', playing().length]] as [string, number][]).map(([k, v]) => h('div', {}, h('b', {}, String(v)), k))),
         h('h2', {}, '공지'), row(text, b('보내기', send, 'main')),
         h('h2', {}, '게임 방'),
         row(h('span', {}, e.roomsLocked ? '새 게임 시작이 잠겨 있어요.' : '새 게임을 시작할 수 있어요.'), b(e.roomsLocked ? '잠금 풀기' : '새 게임 잠그기', () => run({ op: 'lockRooms', v: !e.roomsLocked })), b(e.bots ? '연습 봇 끄기' : '연습 봇 켜기', () => run({ op: 'botsOn', v: !e.bots }, e.bots ? '연습 봇을 껐어요' : '연습 봇을 켰어요')), b('모든 방 닫기', () => ask(`방 ${info.rooms.length}개를 모두 닫고 참가자를 마을로 돌려보낼까요?\n진행 중인 게임 ${playing().length}개는 결과 없이 끝나요.`) && run({ op: 'closeAll' }, '모든 방을 닫았어요'), 'warn')),
@@ -186,7 +186,7 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
       h('p', { class: 'dim' }, '숨은 위치나 마피아 역할은 운영 화면에도 표시하지 않아요.'),
       table(['게임', '방 제목', '상태', '인원', '방장', '참가자', ''], info.rooms.map((r) => tr('', GAME_BY_ID[r.game]?.name ?? '갤러리', r.title + (r.locked ? ' (비공개)' : ''), r.phase === 'playing' ? '게임 중' : r.phase === 'result' ? '결과' : '대기', `${r.count}/${r.max}`, r.host, tx(r.members.join(', ')), b('방 닫기', () => ask(`'${r.title}' 방을 닫을까요?${r.phase === 'playing' ? '\n지금 게임 중이라 결과 없이 끝나요.' : ''}`) && run({ op: 'closeRoom', id: r.id }, '방을 닫았어요'), 'warn'))), '열린 방이 없어요.'),
     ],
-    '축하 메시지': () => [
+    '소원 트리': () => [
       row(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: info.preReview, onchange: (e) => void run({ op: 'preReview', v: (e.target as HTMLInputElement).checked }) }), '새 메시지를 확인한 뒤 공개하기')),
       h('p', { class: 'dim' }, '위에서부터 엔딩에 나오는 순서예요. 익명 메시지의 작성자는 여기에서만 보여요.'),
       table(['', '메시지', '작성자', '상태', '공개', '엔딩', ''], info.wishes.map((w) => tr(w.hidden || w.pending ? 'off' : '', h('span', {}, b('↑', () => run({ op: 'wishMove', id: w.id, dir: -1 }), '', { 'aria-label': '위로' }), b('↓', () => run({ op: 'wishMove', id: w.id, dir: 1 }), '', { 'aria-label': '아래로' })), tx(w.text), `No.${no3(w.no)} ${w.realName}${w.anon ? ' (익명)' : ''}`, w.pending ? '확인 대기' : w.hidden ? '숨김' : '공개', w.pending ? b('승인', () => run({ op: 'wish', id: w.id, set: { pending: false } }), 'main') : b(w.hidden ? '다시 공개' : '숨기기', () => run({ op: 'wish', id: w.id, set: { hidden: !w.hidden } })), b(w.inEnding ? '포함' : '제외', () => run({ op: 'wish', id: w.id, set: { inEnding: !w.inEnding } }), w.inEnding ? 'main' : ''), b('삭제', () => ask(`이 메시지를 완전히 지울까요? 되돌릴 수 없어요.\n\n${w.text}`) && run({ op: 'wishDelete', id: w.id }, '지웠어요'), 'warn'))), '아직 메시지가 없어요.'),
@@ -296,7 +296,7 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
       return [
         h('h2', {}, '접속 주소'), links,
         h('h2', {}, '내보내기 (엑셀에서 열려요)'),
-        row(...([['wishes', '축하 메시지'], ['notes', '작품 방명록'], ['asks', 'Q&A'], ['passes', '참가자·활동'], ['winners', '당첨자'], ['vr', 'VR 기록']] as const).map(([k, n]) => b(n, () => download(`/api/admin/csv/${k}`, `levelclear-${k}.csv`)))),
+        row(...([['wishes', '소원 트리'], ['notes', '작품 방명록'], ['asks', 'Q&A'], ['passes', '참가자·활동'], ['winners', '당첨자'], ['vr', 'VR 기록']] as const).map(([k, n]) => b(n, () => download(`/api/admin/csv/${k}`, `levelclear-${k}.csv`)))),
         h('h2', {}, '백업'), h('p', { class: 'dim' }, '이 화면을 켜 두면 1분마다 이 브라우저에 자동으로 저장돼요. 서버가 재시작돼 기록이 사라지면 맨 위에 복원 버튼이 떠요.'),
         row(h('span', {}, bk ? `마지막 자동 저장 ${hm(bk.at)} · 패스 ${bk.n}개` : '아직 자동 저장이 없어요'), b('지금 저장', async () => ((await autoBackup(true)) ? say('저장했어요') : say('저장하지 못했어요', true), show(true))), b('파일로 받기', () => download('/api/admin/backup.json', 'levelclear-backup.json'))),
         row(file, b('이 파일로 복원', async () => {

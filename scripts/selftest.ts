@@ -71,6 +71,15 @@ const bye = (bs: Bot[]) =>
   });
 
 const tests: Record<string, () => Promise<void>> = {
+  async quick() {
+    const bs = Array.from({ length: 4 }, () => new Bot(next++));
+    for (const b of bs) await b.join();
+    for (const b of bs) ok((await b.lv({ op: 'quick' })).ok, '바로 놀기');
+    ok(new Set(bs.map((b) => b.room!.id)).size === 1, '바로 놀기: 흩어지지 않고 한 방에 모임');
+    await until(() => bs.every((b) => b.room?.phase === 'playing'), 8000, '자동 시작');
+    ok(true, '바로 놀기: 인원이 모이면 방장이 누르지 않아도 시작');
+    bye(bs);
+  },
   async bots() {
     const a = new Bot(next++);
     const b = new Bot(next++);

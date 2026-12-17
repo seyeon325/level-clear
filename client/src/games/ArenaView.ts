@@ -6,7 +6,8 @@ import { pushSample, sampleAt, type Sample } from '../state/WorldStore';
 import type { App } from '../ui/App';
 import { btn, fill, h } from '../ui/dom';
 import { Joystick } from '../ui/Joystick';
-import { drawChar } from './arenaArt';
+import { drawChar, setSnap } from './arenaArt';
+import { SEND_HZ } from '../../../shared/constants';
 
 export type G = CanvasRenderingContext2D;
 export interface Item {
@@ -233,7 +234,7 @@ export abstract class ArenaView {
         else if (dy && !dx) for (const n of [2, -2, 4, -4]) if (this.canStand(m.x + n, m.y + dy) && this.canStand(m.x + n, m.y)) { m.x += n * 0.5; break; }
       }
     }
-    if (t - this.sendAt > 64) {
+    if (t - this.sendAt > 1000 / SEND_HZ - 4) {
       const key = `${m.x.toFixed(1)},${m.y.toFixed(1)},${m.dir},${m.moving}`;
       if (key !== this.sent) {
         this.sent = key;
@@ -264,6 +265,10 @@ export abstract class ArenaView {
 
   private render(t: number, dt: number) {
     this.resize();
+    this.paint(t, dt);
+  }
+  private paint(t: number, dt: number) {
+    setSnap(this.Z);
     const g = this.g;
     const c = this.cam;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -345,7 +350,8 @@ export abstract class ArenaView {
     }
     g.globalAlpha = 1;
     this.floats = this.floats.filter((f) => t - f.t0 < 1500);
-    this.top(g, sx, sy, k, t);
+    if (!this.shooting) this.top(g, sx, sy, k, t);
+    setSnap(1);
   }
   /** 글자 층에 추가로 그릴 것 */
   protected top(_g: G, _sx: (x: number) => number, _sy: (y: number) => number, _k: number, _t: number) {}
@@ -361,9 +367,23 @@ export abstract class ArenaView {
     const hh = Math.min(img.height - y, Math.ceil(c.h) + 2);
     if (w > 0 && hh > 0) g.drawImage(img, x, y, w, hh, x, y, w, hh);
   }
-  /** PNG 로 저장할 현재 화면 */
-  snapshot() {
-    return this.canvas;
+  /** 사진용으로 그리는 중 (안내 글자·카메라 같은 건 빼고 그림) */
+  protected shooting = false;
+  /** 화면 크기와 상관없이 정해진 자리를 정수 배율로 다시 그린 사진 */
+  protected shoot(x: number, y: number, w: number, h: number, Z: number) {
+    const keep = { canvas: this.canvas, g: this.g, cam: this.cam, Z: this.Z, dpr: this.dpr };
+    const c = document.createElement('canvas');
+    c.width = w * Z;
+    c.height = h * Z;
+    Object.assign(this, { canvas: c, g: c.getContext('2d')!, cam: { x, y, w, h }, Z, dpr: 2 });
+    this.shooting = true;
+    try {
+      this.paint(performance.now(), 0);
+    } finally {
+      this.shooting = false;
+      Object.assign(this, keep);
+    }
+    return c;
   }
 
   destroy() {

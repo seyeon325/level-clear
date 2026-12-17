@@ -13,17 +13,22 @@ export function sheet(look: number) {
   return s;
 }
 /** 발 위치(x,y) 기준으로 캐릭터 한 명 */
+/** 움직이는 것을 그릴 때 맞추는 격자: 화면 1px (아레나 배율에 따라 바뀜) */
+let grid = 1;
+export const setSnap = (z: number) => void (grid = Number.isInteger(z) ? z : 1);
+export const snap = (v: number) => Math.round(v * grid) / grid;
+
 export function drawChar(g: G, look: number, x: number, y: number, dir: number, moving: boolean, t: number, alpha = 1, sit = false) {
   const s = sheet(look);
   const row = sit ? 4 : dir === 0 ? 0 : dir === 1 ? 1 : 2;
   const col = sit ? 0 : moving ? 2 + (Math.floor(t / 100) % 4) : (t + look * 700) % 2900 < 130 ? 1 : 0;
   g.globalAlpha = 0.28 * alpha;
   g.fillStyle = '#0c111c';
-  g.fillRect(Math.round(x) - 5, Math.round(y) - 2, 10, 3);
-  g.fillRect(Math.round(x) - 4, Math.round(y) - 3, 8, 5);
+  g.fillRect(snap(x) - 5, snap(y) - 2, 10, 3);
+  g.fillRect(snap(x) - 4, snap(y) - 3, 8, 5);
   g.globalAlpha = alpha;
-  const dx = Math.round(x) - FRAME_W / 2;
-  const dy = Math.round(y) - 24;
+  const dx = snap(x) - FRAME_W / 2;
+  const dy = snap(y) - 24;
   if (dir === 3 && !sit) {
     g.save();
     g.translate(dx * 2 + FRAME_W, 0);

@@ -4,7 +4,7 @@
  *  - 행사: 내 패스, 행사 모드·추첨·엔딩, 게임 방, 축하 메시지, Q&A, 작품
  * 화면(Phaser)과 UI 는 이 저장소만 바라봅니다.
  */
-import { INTERP_DELAY_MS, TICK_HZ } from '../../../shared/constants';
+import { INTERP_MAX_MS, INTERP_MIN_MS, TICK_HZ } from '../../../shared/constants';
 import {
   DRAW_IDLE, ENDING_OFF, DEFAULT_SCHEDULE,
   type ArenaFrame, type EndingWork, type EventState, type GameChat, type GameDelta, type GameView, type MyPass, type Question, type RoomSummary, type RoomView, type Wish, type Work, type WorkNote,
@@ -125,7 +125,7 @@ export class WorldStore extends Emitter<StoreEvents> {
       if (!e) return;
       Object.assign(e.info, patch);
       if (patch.x !== undefined && patch.y !== undefined) {
-        const t = this.renderTime() + INTERP_DELAY_MS;
+        const t = this.serverNow();
         e.samples = [{ t, x: patch.x, y: patch.y, dir: e.info.dir, moving: false }];
       }
       this.emit('patch', e.info, patch);
@@ -260,18 +260,34 @@ export class WorldStore extends Emitter<StoreEvents> {
   }
   /** 보간에 사용할 '서버 기준' 렌더 시각 */
   renderTime(now = Date.now()) {
-    return now - (this.offset ?? 0) - INTERP_DELAY_MS;
+    const want = (this.offset ?? 0) + this.delay;
+    const dt = now - this.lagAt;
+    this.lagAt = now;
+    const d = want - this.lag;
+    // 목표가 바뀌어도 한 번에 건너뛰지 않고, 재생 속도를 최대 10%만 조절해 따라감
+    if (dt < 0 || dt > 1000 || Math.abs(d) > 800) this.lag = want;
+    else this.lag += Math.max(-dt * 0.1, Math.min(dt * 0.1, d));
+    return now - this.lag;
+  }
+  private lag = 0;
+  private lagAt = 0;
+  /** 최근 패킷 도착이 얼마나 들쭉날쭉한지 (ms) */
+  private jitter = 0;
+  private get delay() {
+    return Math.min(INTERP_MAX_MS, Math.max(INTERP_MIN_MS, TICK_MS * 1.4 + this.jitter));
   }
   /** 게임 프레임에서도 시각 차이를 계속 보정 */
   syncClock(t: number) {
     const o = Date.now() - t;
     if (this.offset == null || o < this.offset) this.offset = o;
-    else this.offset += (o - this.offset) * 0.02;
+    else this.offset += (o - this.offset) * 0.004;
+    const late = o - this.offset;
+    this.jitter = late > this.jitter ? this.jitter + (late - this.jitter) * 0.5 : this.jitter * 0.992;
   }
 
   private add(info: PlayerInfo, announce: boolean) {
     const existing = this.players.get(info.id);
-    const t = this.renderTime() + INTERP_DELAY_MS;
+    const t = this.serverNow();
     const sample: Sample = { t, x: info.x, y: info.y, dir: info.dir, moving: info.moving };
     if (existing) {
       existing.info = info;
@@ -307,7 +323,7 @@ export class WorldStore extends Emitter<StoreEvents> {
 export function pushSample(s: Sample[], v: Sample) {
   const last = s[s.length - 1];
   // 한동안 멈춰 있다가 움직이기 시작하면, 직전 위치를 한 틱 전에 복제해 끊김 방지
-  if (last && v.t - last.t > TICK_MS * 2.5) s.push({ ...last, t: v.t - TICK_MS });
+  if (last && !last.moving && v.t - last.t > TICK_MS * 1.5) s.push({ ...last, t: v.t - TICK_MS });
   s.push(v);
   if (s.length > 40) s.splice(0, s.length - 40);
 }
@@ -319,6 +335,16 @@ export function sampleAt(s: Sample[], renderT: number): Sample | null {
   const a = s[0];
   const b = s[1];
   if (!b || renderT <= a.t) return !b && renderT - a.t > 250 ? { ...a, moving: false } : a;
-  const k = Math.min(1, Math.max(0, (renderT - a.t) / Math.max(1, b.t - a.t)));
+  const span = Math.max(1, b.t - a.t);
+  let k = Math.max(0, (renderT - a.t) / span);
+  // 순간 이동(부활·자리 이동)은 미끄러지지 않게 바로 옮김
+  if (Math.hypot(b.x - a.x, b.y - a.y) / span > 0.45) k = k > 0 ? 1 : 0;
+  else if (k > 1) {
+    // 다음 패킷이 늦으면 가던 방향으로 잠깐만 이어서 걷게 함
+    const late = renderT - b.t;
+    if (!b.moving) k = 1;
+    else if (late < 400) k = 1 + Math.min(late, 110) / span;
+    else return { ...b, t: renderT, moving: false };
+  }
   return { t: renderT, x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, dir: k < 0.5 ? a.dir : b.dir, moving: b.moving || a.moving };
 }

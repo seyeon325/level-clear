@@ -675,6 +675,8 @@ function handleLv(socket: IOSocket, m: { session: Session; info: PlayerInfo; no:
       return rooms.again(pid);
     case 'bots':
       return rooms.bots(pid, Number(req.n));
+    case 'quick':
+      return rooms.quick(pid);
     case 'practice':
       if (!GAME_IDS.includes(req.game as GameId)) return bad('알 수 없는 게임이에요.');
       return rooms.practice(pid, req.game, req.opts ?? {});
@@ -698,7 +700,7 @@ function handleLv(socket: IOSocket, m: { session: Session; info: PlayerInfo; no:
       if (!r.ok) return r;
       if (r.visible) io.to(ALL).emit('wish', req.op === 'wish' ? 'add' : 'upd', r.wish);
       else if (req.op === 'wishEdit') io.to(ALL).emit('wish', 'del', r.wish);
-      if (store.grant(n, 'msg')) store.coins(n, COIN.social, '축하 메시지');
+      if (store.grant(n, 'msg')) store.coins(n, COIN.social, '소원 트리');
       sendEvent();
       return { ok: true, pending: !r.visible };
     }

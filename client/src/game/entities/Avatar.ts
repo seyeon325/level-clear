@@ -384,8 +384,10 @@ export class Avatar {
   /** 스프라이트 위치/깊이 반영 (매 프레임) */
   sync() {
     const now = this.scene.time.now;
-    let dx = Math.round(this.displayX);
-    let dy = Math.round(this.displayY);
+    // 도트 1칸이 아니라 화면 1px 단위로 맞춤 (카메라와 따로 반올림되면 걸을 때 떨림)
+    const q = Math.max(1, Math.round(this.scene.cameras.main.zoom));
+    let dx = Math.round(this.displayX * q) / q;
+    let dy = Math.round(this.displayY * q) / q;
     let lift = 0;
     let scriptDepth: number | null = null;
 
@@ -393,8 +395,8 @@ export class Avatar {
     if (this.script) {
       const t = Math.min(1, (now - this.script.start) / this.script.dur);
       const p = this.script.fn(t);
-      dx = Math.round(p.x);
-      dy = Math.round(p.y);
+      dx = Math.round(p.x * q) / q;
+      dy = Math.round(p.y * q) / q;
       if (p.frame) this.sprite.anims.stop(), this.sprite.setFrame(p.frame).setFlipX(!!p.flip);
       this.sprite.setRotation(p.rot ?? 0);
       scriptDepth = p.depth ?? null;

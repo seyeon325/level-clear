@@ -165,7 +165,7 @@ export async function runScreen(root: HTMLElement, splash: HTMLElement) {
       if (v === 'messages') {
         wall = [...store.wishes].reverse();
         wi = 0;
-        fill(side, h('h2', {}, '4학년 선배님들의 새로운 시작을 응원해주세요.'), h('div', { class: 'sc-wall' }), wall.length ? null : h('p', { class: 'sc-empty' }, '첫 번째 메시지를 기다리고 있어요. 위시 트리에서 남길 수 있어요.'));
+        fill(side, h('h2', {}, '올해 좋았던 일, 내년에 바라는 일'), h('div', { class: 'sc-wall' }), wall.length ? null : h('p', { class: 'sc-empty' }, '첫 번째 소원을 기다리고 있어요. 소원 트리에서 남길 수 있어요.'));
         for (let i = 0; i < Math.min(4, wall.length); i++) wallCard();
         if (wall.length > 4) wallTimer = window.setInterval(wallCard, 4200);
       }

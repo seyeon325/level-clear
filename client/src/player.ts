@@ -210,13 +210,14 @@ export async function runPlayer(root: HTMLElement, splash: HTMLElement, forceLit
         btn('닫기', () => close(), ''),
         btn('찰칵', async () => {
           sfx('shutter');
+          const at = sc.selfOnScreen();
           const img = await sc.snapshot();
           const c = document.createElement('canvas');
           c.width = img.width;
           c.height = img.height;
           c.getContext('2d')!.drawImage(img, 0, 0);
           close();
-          openPhotoResult(app, c, 'level');
+          openPhotoResult(app, c, 'level', at);
         }, 'main big'),
         btn('이름표', () => ((names = !names), overlay?.setHidden({ names: !names, bubbles: true })), ''),
       ),

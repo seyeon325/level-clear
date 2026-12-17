@@ -21,6 +21,8 @@ export interface PlayerRecord {
   /** 초당 메시지 수 제한용 */
   windowStart: number;
   windowCount: number;
+  /** 지금까지 쌓인 이동 허용 거리 */
+  budget?: number;
   /** 진행 중인 타이머 (먹기 등) */
   timers: NodeJS.Timeout[];
 }
@@ -155,13 +157,15 @@ export class Room {
       return input[0] !== info.x || input[1] !== info.y ? { x: info.x, y: info.y } : null;
     }
     const dt = Math.min(1, Math.max(0, (now - rec.lastMoveAt) / 1000));
-    const allowed = MOVE_SPEED * dt * 1.6 + 14;
+    rec.budget = Math.min(MOVE_SPEED * 1.6 + 14, (rec.budget ?? 14) + MOVE_SPEED * dt * 1.6);
+    const allowed = rec.budget;
     const dist = Math.hypot(x - info.x, y - info.y);
     if (dist > allowed || !this.canStand(x, y)) {
       rec.lastMoveAt = now;
       return { x: info.x, y: info.y };
     }
     rec.lastMoveAt = now;
+    rec.budget = Math.max(14, rec.budget - dist);
     if (info.x !== x || info.y !== y || info.dir !== dir || info.moving !== !!moving) {
       info.x = x;
       info.y = y;
@@ -189,7 +193,7 @@ export class Room {
       states.push([p.id, p.x, p.y, p.dir, p.moving ? 1 : 0]);
     }
     if (!states.length) return;
-    if (full) this.io.to(this.channel).emit('s', Date.now(), states);
-    else this.io.to(this.channel).volatile.emit('s', Date.now(), states);
+    if (full) this.io.to(this.channel).compress(false).emit('s', Date.now(), states);
+    else this.io.to(this.channel).compress(false).volatile.emit('s', Date.now(), states);
   }
 }

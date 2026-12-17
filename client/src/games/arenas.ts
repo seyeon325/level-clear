@@ -8,7 +8,7 @@ import { buildProp, snowman } from '../game/art/props';
 import type { PropKind } from '../../../shared/map';
 import type { App } from '../ui/App';
 import { fill, h } from '../ui/dom';
-import { bakeDodge, bakeSnowBase, bakeTerritory, bakeVilla, ballArt, drawChar, paintSnowCell, pillarArt, spotArt, teamTile } from './arenaArt';
+import { bakeDodge, bakeSnowBase, bakeTerritory, bakeVilla, ballArt, drawChar, paintSnowCell, pillarArt, spotArt, teamTile, snap } from './arenaArt';
 import { ArenaView, type Act, type G, type Item } from './ArenaView';
 
 // ------------------------------------------------------------------ 숨바꼭질
@@ -376,9 +376,9 @@ export class TerritoryArena extends ArenaView {
   protected override actor(g: G, id: number, _f: number, look: number, x: number, y: number, dir: number, moving: boolean, t: number) {
     const c = TEAM_COLORS[this.v.players[id]?.[2] ?? 0];
     g.fillStyle = c.light;
-    g.fillRect(Math.round(x) - 7, Math.round(y) - 2, 14, 4);
+    g.fillRect(snap(x) - 7, snap(y) - 2, 14, 4);
     g.fillStyle = c.dark;
-    g.fillRect(Math.round(x) - 6, Math.round(y) - 1, 12, 2);
+    g.fillRect(snap(x) - 6, snap(y) - 1, 12, 2);
     drawChar(g, look, x, y, dir, moving, t);
   }
   protected items(): Item[] {
@@ -490,7 +490,7 @@ export class DodgeArena extends ArenaView {
   protected override actor(g: G, _id: number, flag: number, look: number, x: number, y: number, dir: number, moving: boolean, t: number) {
     const c = TEAM_COLORS[flag & 1];
     g.fillStyle = c.light;
-    g.fillRect(Math.round(x) - 7, Math.round(y) - 2, 14, 4);
+    g.fillRect(snap(x) - 7, snap(y) - 2, 14, 4);
     drawChar(g, look, x, y, dir, moving, t, flag & 2 ? 0.6 : 1);
     if (flag & 4) {
       g.fillStyle = '#f2d08e';
@@ -509,14 +509,14 @@ export class DodgeArena extends ArenaView {
         y: y + 9,
         draw: (g) => {
           g.fillStyle = 'rgba(12,17,28,0.3)';
-          if (!p) g.fillRect(Math.round(x) - 4, Math.round(y) + 6, 8, 2);
+          if (!p) g.fillRect(snap(x) - 4, snap(y) + 6, 8, 2);
           for (const q of b.fly ? this.trail : []) {
             g.globalAlpha = 0.25;
             g.fillStyle = '#f4b5a8';
             g.fillRect(Math.round(q.x) - 3, Math.round(q.y) - 3, 6, 6);
           }
           g.globalAlpha = 1;
-          g.drawImage(this.ball, Math.round(x) - 5, Math.round(y) - 5);
+          g.drawImage(this.ball, snap(x) - 5, snap(y) - 5);
         },
       };
     });
