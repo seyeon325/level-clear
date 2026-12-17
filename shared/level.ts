@@ -237,6 +237,15 @@ export const WISH_MIN = 5;
 export const WISH_MAX = 100;
 export const WISH_PER_PERSON = 3;
 export const ASK_MAX = 100;
+/** 4학년 선배님 답글 */
+export const REPLY_MAX = 200;
+export const REPLY_PER_QUESTION = 3;
+export interface AskReply {
+  id: number;
+  nickname: string;
+  text: string;
+  at: number;
+}
 
 export interface Wish {
   id: number;
@@ -266,11 +275,15 @@ export interface Question {
   at: number;
   likes: number;
   status: 'open' | 'live' | 'done';
+  /** 4학년 선배님 답글 (숨긴 것 제외) */
+  replies: AskReply[];
 }
 export interface AdminQuestion extends Question {
   no: number | null;
   realName: string;
   hidden: boolean;
+  /** 숨긴 답글까지 모두 */
+  allReplies: (AskReply & { no: number; hidden: boolean })[];
 }
 export const PRESET_QUESTIONS = [
   '1학년으로 돌아간다면 무엇을 가장 먼저 하고 싶으신가요?',
@@ -799,6 +812,7 @@ export type LvReq =
   | { op: 'asks' }
   | { op: 'ask'; text: string; anon: boolean }
   | { op: 'askLike'; id: number }
+  | { op: 'askReply'; id: number; text: string }
   | { op: 'endingList' }
   | { op: 'expoEnter' }
   | { op: 'works' }
@@ -876,6 +890,7 @@ export type AdmReq =
   | { op: 'wishMove'; id: number; dir: -1 | 1 }
   | { op: 'wishDelete'; id: number }
   | { op: 'ask'; id: number; set: { hidden?: boolean; status?: 'open' | 'live' | 'done' } }
+  | { op: 'askReplyHide'; id: number; reply: number; hidden: boolean }
   | { op: 'vrGame'; id: string; name?: string; desc?: string; open?: boolean }
   | { op: 'vrPlay'; id: number }
   | { op: 'vrDone'; id: number; score: number | null }

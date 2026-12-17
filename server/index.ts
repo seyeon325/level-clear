@@ -16,7 +16,7 @@ import { Server, type Socket } from 'socket.io';
 import { CHAT_MAX, NICK_MAX } from '../shared/constants';
 import { foodDef } from '../shared/foods';
 import {
-  ACTIVITY_IDS, ASK_MAX, COIN, ENDING_OFF, GAME_BY_ID, GAME_IDS, ITEM_INFO, MODE_NAME, MODES, NOTE_KIND, PLAY_MODES, PRIZE_BY_RANK, SCREEN_VIEWS, WISH_MAX, WISH_MIN, WORK_NOTE_MAX,
+  ACTIVITY_IDS, ASK_MAX, COIN, ENDING_OFF, GAME_BY_ID, GAME_IDS, ITEM_INFO, MODE_NAME, MODES, NOTE_KIND, PLAY_MODES, PRIZE_BY_RANK, REPLY_MAX, SCREEN_VIEWS, WISH_MAX, WISH_MIN, WORK_NOTE_MAX,
   type AdmReq, type EndingPhase, type EventState, type GameId, type ItemId, type LvReq, type LvRes, type Mode, ENDING_ORDER,
 } from '../shared/level';
 import { gatherSpot } from '../shared/map';
@@ -770,6 +770,19 @@ function handleLv(socket: IOSocket, m: { session: Session; info: PlayerInfo; no:
       if (r.on && !r.q.preset && store.grant(n, 'qa')) store.coins(n, COIN.social, '선배님 Q&A');
       return { ok: true, on: r.on };
     }
+    case 'askReply': {
+      if (muted()) return bad('운영자가 글쓰기를 잠시 제한했어요.');
+      const text = sanitizeNote(req.text, REPLY_MAX);
+      if (!text || Array.from(text.replace(/\s/g, '')).length < 2) return bad('답글을 적어주세요.');
+      const w = cool(`reply:${n}`, 3000);
+      if (w) return bad(`${w}초 뒤에 다시 남길 수 있어요.`);
+      const r = store.replyAsk(n, Number(req.id), text);
+      if (!r.ok) return r;
+      io.to(ALL).emit('ask', 'upd', r.q);
+      if (store.grant(n, 'qa')) store.coins(n, COIN.social, '선배님 Q&A');
+      sendEvent();
+      return { ok: true };
+    }
     case 'endingList':
       return { ok: true, wishes: show.wishes, works: show.works };
     // -------------------------------------------------------------- 졸업전시
@@ -970,6 +983,13 @@ function handleAdm(req: AdmReq): AdmRes {
     case 'wishMove':
       store.moveWish(req.id, req.dir);
       return ok;
+    case 'askReplyHide': {
+      const q = store.hideReply(Number(req.id), Number(req.reply), !!req.hidden);
+      if (!q) return bad('답글을 찾을 수 없어요.');
+      io.to(ALL).emit('ask', 'upd', q);
+      sendEvent(true);
+      return ok;
+    }
     case 'wishDelete': {
       const w = store.deleteWish(req.id);
       if (w) io.to(ALL).emit('wish', 'del', w);

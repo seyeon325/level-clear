@@ -213,6 +213,23 @@
   color: var(--light-l);
   font-size: calc(var(--s) * 48);
 }
+.sc-replies {
+  width: 78%;
+  margin: calc(var(--s) * 30) auto 0;
+  text-align: left;
+}
+.sc-replies p {
+  padding: calc(var(--s) * 14) calc(var(--s) * 24);
+  margin-top: calc(var(--s) * 12);
+  border-left: calc(var(--s) * 8) solid var(--light-l);
+  background: rgba(255, 255, 255, 0.06);
+  font: 500 calc(var(--s) * 36) / 1.45 var(--body);
+}
+.sc-replies b {
+  display: block;
+  font: 400 calc(var(--s) * 26) / 1.5 var(--pixel);
+  color: var(--light-l);
+}
 .sc-next {
   width: 78%;
   margin: calc(var(--s) * 60) auto 0;

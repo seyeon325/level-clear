@@ -116,7 +116,7 @@ export async function runScreen(root: HTMLElement, splash: HTMLElement) {
     );
   };
   const qa = () => {
-    const q = store.ev.qaLive;
+    const q = store.ev.qaLive ? (store.asks.find((a) => a.id === store.ev.qaLive!.id) ?? store.ev.qaLive) : null;
     const next = [...store.asks].filter((a) => a.status === 'open' && !a.preset).sort((a, b) => b.likes - a.likes).slice(0, 3);
     fill(
       front,
@@ -124,6 +124,7 @@ export async function runScreen(root: HTMLElement, splash: HTMLElement) {
         h('p', { class: 'sc-kick' }, '선배님, 질문 있어요!'),
         q ? h('h1', { class: Array.from(q.text).length > 45 ? 'long' : '' }, q.text) : h('h1', {}, '선배님께 궁금한 걸 보내주세요'),
         h('p', { class: 'sc-sub' }, q ? (q.preset ? '' : q.anon ? '익명의 플레이어' : q.nickname) : '메뉴 → 선배님 Q&A 에서 익명으로도 보낼 수 있어요'),
+        q?.replies?.length ? h('div', { class: 'sc-replies' }, ...q.replies.slice(-3).map((r) => h('p', {}, h('b', {}, r.nickname), r.text))) : null,
         next.length ? h('div', { class: 'sc-next' }, h('small', {}, '공감 많은 질문'), ...next.map((n) => h('p', {}, h('b', {}, String(n.likes)), n.text))) : null),
     );
   };

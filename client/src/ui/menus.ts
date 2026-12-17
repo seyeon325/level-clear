@@ -1,7 +1,7 @@
 /** 참가자 메뉴: 패스 · 가방 · 푸드코트 · 소원 트리 · Q&A · 추첨 · 안내 · 설정 */
 import { FOODS, foodDef, gradeLabel } from '../../../shared/foods';
 import {
-  ACTIVITY_NAME, ACTIVITY_POINT, ASK_MAX, BASE_ITEMS, GAMES, ITEM_INFO, NEED_POINTS, PRIZES, WISH_MAX, WISH_MIN, WISH_PER_PERSON, workImg,
+  ACTIVITY_NAME, ACTIVITY_POINT, ASK_MAX, BASE_ITEMS, REPLY_MAX, GAMES, ITEM_INFO, NEED_POINTS, PRIZES, WISH_MAX, WISH_MIN, WISH_PER_PERSON, workImg,
   type ActivityId, type Question, type Wish,
 } from '../../../shared/level';
 import type { FoodId } from '../../../shared/protocol';
@@ -277,6 +277,23 @@ export async function openQa(app: App) {
       draw();
     }
   }, 'main');
+  const senior = store.pass?.grade === 4;
+  let replyTo = 0;
+  const replyBox = (q: Question) => {
+    const box = h('textarea', { class: 'field', maxlength: REPLY_MAX * 2, placeholder: '선배님의 답을 남겨주세요', 'aria-label': '답글' });
+    box.style.minHeight = '56px';
+    const err = h('p', { class: 'err', role: 'status' });
+    const go = btn('답글 남기기', async () => {
+      go.disabled = true;
+      const r = await app.net.lv({ op: 'askReply', id: q.id, text: box.value });
+      go.disabled = false;
+      if (!r.ok) return void (err.textContent = r.reason);
+      replyTo = 0;
+      draw();
+    }, 'main');
+    setTimeout(() => box.focus(), 0);
+    return h('div', { class: 'reply-box' }, box, h('div', { class: 'row between' }, btn('취소', () => ((replyTo = 0), draw())), go), err);
+  };
   const draw = () => {
     const l = [...store.asks].sort((a, b) => (a.status === 'live' ? -1 : b.status === 'live' ? 1 : a.status === 'done' && b.status !== 'done' ? 1 : b.status === 'done' && a.status !== 'done' ? -1 : sort === 'like' ? b.likes - a.likes || b.at - a.at : b.at - a.at));
     fill(
@@ -286,10 +303,13 @@ export async function openQa(app: App) {
           'li',
           { class: q.status === 'live' ? 'live' : '' },
           h('p', {}, q.text),
+          ...(q.replies ?? []).map((r) => h('div', { class: 'answer' }, h('b', {}, `4학년 ${r.nickname}`), r.text)),
+          replyTo === q.id ? replyBox(q) : null,
           h(
             'footer',
             {},
             h('span', { class: 'grow' }, q.preset ? '운영진 추천 질문' : q.nickname),
+            senior && replyTo !== q.id ? h('button', { type: 'button', class: 'like', onclick: () => ((replyTo = q.id), draw()) }, '답글') : null,
             q.status !== 'open' ? h('span', { class: `tag ${q.status === 'live' ? 'gold' : ''}` }, q.status === 'live' ? '지금 답변 중' : '답변 완료') : null,
             likeBtn(q.likes, liked.has(q.id), async () => {
               const r = await app.lv<{ on: boolean }>({ op: 'askLike', id: q.id });
@@ -301,7 +321,9 @@ export async function openQa(app: App) {
       ),
     );
   };
-  s.body.append(input, h('div', { class: 'row between' }, h('label', { class: 'check' }, anon, '익명으로'), send), msg, tabs, list);
+  s.body.append(
+    ...(senior ? [h('p', { class: 'dim' }, '4학년 선배님은 질문 아래 ‘답글’로 답을 남길 수 있어요.')] : []),
+    input, h('div', { class: 'row between' }, h('label', { class: 'check' }, anon, '익명으로'), send), msg, tabs, list);
   drawTabs();
   whileOpen(s, [store.on('ask', draw)]);
   const r = await app.lv<{ list: Question[]; liked: number[] }>({ op: 'asks' });

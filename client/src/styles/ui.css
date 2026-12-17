@@ -1500,6 +1500,23 @@ textarea.field {
 .like.on .ico {
   color: #e0806f;
 }
+.notes .answer {
+  margin-top: 8px;
+  padding: 6px 0 6px 12px;
+  border-left: 3px solid var(--light-l);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.notes .answer b {
+  display: block;
+  font: 11px var(--pixel);
+  color: var(--light-l);
+}
+.reply-box {
+  margin-top: 8px;
+}
 .notes .live {
   padding: 12px;
   background: #3b3020;

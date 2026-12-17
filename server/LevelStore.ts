@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { foodDef } from '../shared/foods';
 import {
   ACTIVITY_IDS, ACTIVITY_NAME, ACTIVITY_POINT, BASE_ITEMS, COIN, DEFAULT_SCHEDULE, DEFAULT_VR, ENDING_NOTES_PER_WORK, GAME_IDS, passStatus, PRESET_QUESTIONS, PRIZE_BY_RANK, SCREEN_VIEWS,
-  WISH_PER_PERSON,
+  REPLY_PER_QUESTION, WISH_PER_PERSON,
   type ActivityId, type GameId, type AdminPass, type AdminQuestion, type AdminWish, type AdminWorkNote, type EndingWork, type ItemId, type Mode, type MyPass, type NoteKind,
   type Question, type ScheduleRow, type ScreenView, type VrGame, type VrQueueRow, type VrRecord, type VrState, type Winner, type WinnerRecord, type Wish, type Work, type WorkNote,
 } from '../shared/level';
@@ -58,6 +58,15 @@ interface AskRec {
   at: number;
   likes: number[];
   status: 'open' | 'live' | 'done';
+  hidden: boolean;
+  replies?: ReplyRec[];
+}
+interface ReplyRec {
+  id: number;
+  no: number;
+  nickname: string;
+  text: string;
+  at: number;
   hidden: boolean;
 }
 interface NoteRec {
@@ -110,7 +119,16 @@ interface Data {
   preReview: boolean;
   schedule: ScheduleRow[];
   ending: { auto: boolean; perMs: number; workMs: number };
+  /** 마지막으로 적용한 행사 전 초기화 표시 */
+  resetTag?: string;
 }
+
+/**
+ * 행사 전 한 번만 하는 초기화. 이 값이 저장된 기록과 다르면 켜질 때
+ * 사본을 먼저 남기고 참가자 기록만 비움 (작품·시간표·게임 설정·추천 질문은 유지).
+ * 관리자 화면에서 백업을 복원한 기록에는 적용하지 않음.
+ */
+const RESET_TAG = '2026-12-17-clean';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 function officialWorks(): WorkRec[] {
@@ -146,6 +164,7 @@ function fresh(): Data {
     preReview: false,
     schedule: DEFAULT_SCHEDULE.map((r) => ({ ...r })),
     ending: { auto: true, perMs: 3500, workMs: 4200 },
+    resetTag: RESET_TAG,
   };
 }
 
@@ -175,6 +194,8 @@ export class LevelStore {
     if (raw) {
       this.load(raw);
       this.file.snapshot('start', true); // 켜질 때 읽은 정상 기록을 먼저 사본으로
+      // 사본을 못 남기면 지우지 않고 다음 부팅 때 다시 시도
+      if ((raw as Partial<Data>).resetTag !== RESET_TAG && !this.cleanStart()) this.d.resetTag = undefined;
     }
     if (!this.d.asks.length) this.seedQuestions();
     this.file.flush();
@@ -185,6 +206,20 @@ export class LevelStore {
   }
   snapshot(tag: string) {
     return this.file.snapshot(tag, true);
+  }
+
+  /** 참가자 기록만 비우기 (사본은 load 직후 'start' 로 이미 남김) */
+  private cleanStart(): boolean {
+    if (!this.file.snapshot('before-reset', true)) return false;
+    const f = fresh();
+    Object.assign(this.d, {
+      passes: f.passes, wishes: f.wishes, notes: f.notes, vrQueue: f.vrQueue, vrRecords: f.vrRecords, winners: f.winners, drawPool: f.drawPool,
+      mode: f.mode, screen: f.screen, roomsLocked: f.roomsLocked,
+      // 운영자 추천 질문은 남기고, 공감·답글·진행 상태는 처음으로
+      asks: this.d.asks.filter((q) => q.no === null).map((q) => ({ ...q, likes: [], replies: [], status: 'open' as const })),
+    });
+    console.log('[초기화] 행사 전 참가자 기록을 비웠어요 (사본: before-reset)');
+    return true;
   }
 
   private seedQuestions() {
@@ -208,7 +243,7 @@ export class LevelStore {
   load(raw: unknown): boolean {
     if (LevelStore.check(raw)) return false;
     const { savedAt: _s, app: _a, ...r } = raw as Partial<Data> & { savedAt?: number; app?: string };
-    this.d = { ...fresh(), ...r, v: 1, fix: r.fix ?? 0 };
+    this.d = { ...fresh(), ...r, v: 1, fix: r.fix ?? 0, resetTag: RESET_TAG };
     if (!Array.isArray(this.d.closedGames)) this.d.closedGames = [];
     if (this.d.fix < 1) {
       // 첫 배포 때 기본값(1~70, 예전 시간표)이 그대로 저장돼 있으면 최종본으로
@@ -505,7 +540,32 @@ export class LevelStore {
   // ---------------------------------------------------------------- Q&A
 
   private pubAsk(q: AskRec): Question {
-    return { id: q.id, nickname: q.no === null ? '예비 질문' : q.anon ? '익명' : q.nickname, anon: q.anon, preset: q.no === null, text: q.text, at: q.at, likes: q.likes.length, status: q.status };
+    const replies = (q.replies ?? []).filter((r) => !r.hidden).map((r) => ({ id: r.id, nickname: r.nickname, text: r.text, at: r.at }));
+    return { id: q.id, nickname: q.no === null ? '예비 질문' : q.anon ? '익명' : q.nickname, anon: q.anon, preset: q.no === null, text: q.text, at: q.at, likes: q.likes.length, status: q.status, replies };
+  }
+  /** 4학년만 답글. 학년은 서버에 저장된 패스 기준 */
+  replyAsk(n: number, id: number, text: string): R<{ q: Question }> {
+    const p = this.pass(n);
+    if (!p || p.grade !== 4) return no('4학년 선배님만 답글을 달 수 있어요.');
+    const q = this.d.asks.find((x) => x.id === id && !x.hidden);
+    if (!q) return no('질문을 찾을 수 없어요.');
+    const list = (q.replies ??= []);
+    if (list.filter((r) => r.no === n).length >= REPLY_PER_QUESTION) return no(`한 질문에 ${REPLY_PER_QUESTION}개까지 답글을 달 수 있어요.`);
+    const r: ReplyRec = { id: this.id(), no: n, nickname: p.nickname, text, at: Date.now(), hidden: false };
+    list.push(r);
+    if (!this.flush()) {
+      q.replies = list.filter((x) => x !== r);
+      return no(SAVE_FAIL);
+    }
+    return { ok: true, q: this.pubAsk(q) };
+  }
+  hideReply(id: number, reply: number, hidden: boolean): Question | null {
+    const q = this.d.asks.find((x) => x.id === id);
+    const r = q?.replies?.find((x) => x.id === reply);
+    if (!q || !r) return null;
+    r.hidden = hidden;
+    this.save();
+    return this.pubAsk(q);
   }
   asks(): Question[] {
     return this.d.asks.filter((q) => !q.hidden).map((q) => this.pubAsk(q));
@@ -534,7 +594,7 @@ export class LevelStore {
     return { ok: true, q: this.pubAsk(q), on };
   }
   adminAsks(): AdminQuestion[] {
-    return this.d.asks.map((q) => ({ ...this.pubAsk(q), no: q.no, realName: q.nickname, hidden: q.hidden }));
+    return this.d.asks.map((q) => ({ ...this.pubAsk(q), no: q.no, realName: q.nickname, hidden: q.hidden, allReplies: (q.replies ?? []).map((r) => ({ id: r.id, nickname: r.nickname, text: r.text, at: r.at, no: r.no, hidden: r.hidden })) }));
   }
   /** 바뀐 질문들 (live 는 하나만) */
   setAsk(id: number, set: { hidden?: boolean; status?: 'open' | 'live' | 'done' }): { q: Question; hidden: boolean }[] {
@@ -793,7 +853,7 @@ export class LevelStore {
     const rows = (head: string[], body: unknown[][]) => '﻿' + [head, ...body].map((r) => r.map(esc).join(',')).join('\r\n');
     const name = (w: { anon: boolean; nickname: string }) => (w.anon ? '익명' : w.nickname);
     if (kind === 'wishes') return rows(['번호', '작성자', '메시지', '공감', '숨김', '시각'], this.d.wishes.map((w) => [w.id, name(w), w.text, w.hearts.length, w.hidden ? 'Y' : '', t(w.at)]));
-    if (kind === 'asks') return rows(['질문자', '질문', '공감', '상태', '숨김', '시각'], this.d.asks.map((q) => [q.no === null ? '예비 질문' : name(q), q.text, q.likes.length, q.status, q.hidden ? 'Y' : '', t(q.at)]));
+    if (kind === 'asks') return rows(['질문자', '질문', '공감', '상태', '숨김', '시각', '선배님 답글'], this.d.asks.map((q) => [q.no === null ? '예비 질문' : name(q), q.text, q.likes.length, q.status, q.hidden ? 'Y' : '', t(q.at), (q.replies ?? []).filter((r) => !r.hidden).map((r) => `${r.nickname}: ${r.text}`).join('\n')]));
     if (kind === 'notes') {
       const title = new Map(this.d.works.map((w) => [w.id, w]));
       return rows(
