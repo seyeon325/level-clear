@@ -1,5 +1,5 @@
-/** 테이블 게임: 라이어 · 오목 · 가위바위보 */
-import { beats, type GameAct, type GameChat, type Hand, type LiarPhase, type LiarView, type OmokView, type RpsView } from '../../shared/level';
+/** 테이블 게임: 라이어 · 오목 · 트리 사목 · 카드 짝 맞추기 · 가위바위보 */
+import { beats, STAR_CARD, type FourView, type GameAct, type GameChat, type Hand, type LiarPhase, type LiarView, type OmokView, type PairsView, type RpsView } from '../../shared/level';
 import type { ActResult } from '../../shared/protocol';
 import { sanitizeText } from '../validation';
 import { Engine, fail, OK, shuffle, type GP, type Host } from './base';
@@ -204,25 +204,24 @@ export class LiarGame extends Engine {
   }
 }
 
-// ------------------------------------------------------------------ 오목
+// ------------------------------------------------------------------ 오목 · 트리 사목 (한 줄로 잇는 2인 게임)
 
-const SIZE = 13;
+abstract class LineGame extends Engine {
+  protected board: number[];
+  protected who: (GP & { stone: 1 | 2; moves: number })[];
+  protected turn: 1 | 2 = 1;
+  protected endsAt = 0;
+  protected last = -1;
+  protected winner: 0 | 1 | 2 | 3 = 0;
+  protected line: number[] = [];
 
-export class OmokGame extends Engine {
-  private board = new Array<number>(SIZE * SIZE).fill(0);
-  private who: (GP & { stone: 1 | 2; moves: number })[];
-  private turn: 1 | 2 = 1;
-  private endsAt = 0;
-  private last = -1;
-  private winner: 0 | 1 | 2 | 3 = 0;
-  private line: number[] = [];
-
-  constructor(host: Host, list: GP[]) {
+  constructor(host: Host, list: GP[], protected cols: number, protected rows: number, private goal: number, private turnMs: number, private colors: [string, string], private winText: string) {
     super(host, list);
+    this.board = new Array<number>(cols * rows).fill(0);
     this.who = shuffle(list.slice(0, 2)).map((p, i) => ({ ...p, stone: (i + 1) as 1 | 2, moves: 0 }));
   }
   override start() {
-    this.endsAt = Date.now() + 30_000 / FAST;
+    this.endsAt = Date.now() + this.turnMs / FAST;
     this.host.views();
   }
   override tick(now: number) {
@@ -244,7 +243,7 @@ export class OmokGame extends Engine {
     this.host.finish({
       result: {
         title: w === 3 ? '무승부' : `${this.who.find((p) => p.stone === w)!.nickname} 승리`, sub,
-        lines: this.who.map((p) => ({ id: p.id, name: p.nickname, text: p.stone === 1 ? '흑' : '백', win: p.stone === w })),
+        lines: this.who.map((p) => ({ id: p.id, name: p.nickname, text: this.colors[p.stone - 1], win: p.stone === w })),
       },
       done: ok.map((p) => p.id),
       winners: ok.filter((p) => p.stone === w).map((p) => p.id),
@@ -258,17 +257,17 @@ export class OmokGame extends Engine {
       this.end((3 - p.stone) as 1 | 2, '기권');
       return OK;
     }
-    if (a.t !== 'stone') return fail('지금은 할 수 없어요.');
     if (p.stone !== this.turn) return fail('상대 차례예요.');
-    if (!Number.isInteger(a.i) || a.i < 0 || a.i >= SIZE * SIZE || this.board[a.i]) return fail('놓을 수 없는 자리예요.');
-    this.board[a.i] = p.stone;
+    const i = this.cell(a);
+    if (!Number.isInteger(i) || i < 0 || i >= this.board.length || this.board[i]) return fail('놓을 수 없는 자리예요.');
+    this.board[i] = p.stone;
     p.moves++;
     this.miss[p.stone] = 0;
-    this.last = a.i;
-    const win = this.five(a.i, p.stone);
+    this.last = i;
+    const win = this.joined(i, p.stone);
     if (win) {
       this.line = win;
-      this.end(p.stone, '다섯 개를 이었어요');
+      this.end(p.stone, this.winText);
     } else if (this.board.every(Boolean)) this.end(3, '판이 가득 찼어요');
     else {
       this.turn = (3 - this.turn) as 1 | 2;
@@ -276,19 +275,22 @@ export class OmokGame extends Engine {
     }
     return OK;
   }
-  private five(i: number, s: number): number[] | null {
-    const x = i % SIZE;
-    const y = Math.floor(i / SIZE);
+  /** 놓으려는 칸 번호 (-1 = 놓을 수 없음) */
+  protected abstract cell(a: GameAct): number;
+  private joined(i: number, s: number): number[] | null {
+    const { cols, rows } = this;
+    const x = i % cols;
+    const y = Math.floor(i / cols);
     for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
       const line = [i];
       for (const k of [1, -1])
-        for (let n = 1; n < SIZE; n++) {
+        for (let n = 1; n < cols; n++) {
           const nx = x + dx * n * k;
           const ny = y + dy * n * k;
-          if (nx < 0 || ny < 0 || nx >= SIZE || ny >= SIZE || this.board[ny * SIZE + nx] !== s) break;
-          line.push(ny * SIZE + nx);
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || this.board[ny * cols + nx] !== s) break;
+          line.push(ny * cols + nx);
         }
-      if (line.length >= 5) return line;
+      if (line.length >= this.goal) return line;
     }
     return null;
   }
@@ -297,10 +299,155 @@ export class OmokGame extends Engine {
     super.leave(id);
     if (p && !this.over) this.end((3 - p.stone) as 1 | 2, `${p.nickname} 님이 나갔어요`);
   }
-  view(): OmokView {
+  protected common() {
     return {
-      g: 'omok', size: SIZE, board: this.board, players: this.who.map(({ id, nickname, look, stone }) => ({ id, nickname, look, stone })),
+      board: this.board, players: this.who.map(({ id, nickname, look, stone }) => ({ id, nickname, look, stone })),
       turn: this.turn, endsAt: this.endsAt, last: this.last, winner: this.winner, line: this.line,
+    };
+  }
+}
+
+const SIZE = 13;
+export class OmokGame extends LineGame {
+  constructor(host: Host, list: GP[]) {
+    super(host, list, SIZE, SIZE, 5, 30_000, ['흑', '백'], '다섯 개를 이었어요');
+  }
+  protected cell(a: GameAct) {
+    return a.t === 'stone' ? a.i : -1;
+  }
+  view(): OmokView {
+    return { g: 'omok', size: SIZE, ...this.common() };
+  }
+}
+
+export class FourGame extends LineGame {
+  constructor(host: Host, list: GP[]) {
+    super(host, list, 7, 6, 4, 20_000, ['빨강', '금색'], '네 개를 이었어요');
+  }
+  /** 고른 줄에서 가장 아래 빈칸 */
+  protected cell(a: GameAct) {
+    if (a.t !== 'drop' || !Number.isInteger(a.c) || a.c < 0 || a.c >= this.cols) return -1;
+    for (let y = this.rows - 1; y >= 0; y--) if (!this.board[y * this.cols + a.c]) return y * this.cols + a.c;
+    return -1;
+  }
+  view(): FourView {
+    return { g: 'four', cols: this.cols, rows: this.rows, ...this.common() };
+  }
+}
+
+// ------------------------------------------------------------------ 카드 짝 맞추기
+
+const FLIP_MS = 12_000 / FAST;
+const SHOW_MS = 1500 / FAST;
+
+export class PairsGame extends Engine {
+  private cols: number;
+  private faces: number[];
+  private taken: number[];
+  private open: number[] = [];
+  private seats: (GP & { score: number; gone: boolean; flips: number; miss: number })[];
+  private turn = 0;
+  private phase: PairsView['phase'] = 'pick';
+  private endsAt = 0;
+  /** 아무도 뒤집지 않고 지나간 차례 */
+  private idle = 0;
+
+  constructor(host: Host, list: GP[]) {
+    super(host, list);
+    const pairs = list.length === 2 ? 10 : 12;
+    this.cols = pairs === 10 ? 5 : 6;
+    // 별 카드는 늘 들어감
+    const kinds = [STAR_CARD, ...shuffle(Array.from({ length: STAR_CARD }, (_, i) => i)).slice(0, pairs - 1)];
+    this.faces = shuffle([...kinds, ...kinds]);
+    this.taken = this.faces.map(() => 0);
+    this.seats = shuffle(list).map((p) => ({ ...p, score: 0, gone: false, flips: 0, miss: 0 }));
+  }
+  override start() {
+    this.begin();
+  }
+  private begin() {
+    const s = this.seats[this.turn];
+    this.phase = 'pick';
+    this.open = [];
+    // 자리를 비운 사람의 차례는 짧게
+    this.endsAt = Date.now() + (this.away.has(s.id) || s.miss >= 2 ? FLIP_MS / 4 : FLIP_MS);
+    this.host.views();
+  }
+  private pass() {
+    do this.turn = (this.turn + 1) % this.seats.length;
+    while (this.seats[this.turn].gone);
+    this.begin();
+  }
+  override tick(now: number) {
+    if (this.over || now < this.endsAt) return;
+    if (this.phase === 'pick') {
+      this.seats[this.turn].miss++;
+      if (++this.idle >= this.seats.length * 4) return this.finish();
+    }
+    this.pass();
+  }
+  override act(id: number, a: GameAct): ActResult {
+    const s = this.seats[this.turn];
+    if (!this.seats.some((x) => x.id === id && !x.gone)) return fail('관전 중이에요.');
+    if (a.t !== 'flip' || this.over) return fail('지금은 할 수 없어요.');
+    if (s.id !== id) return fail('다른 친구 차례예요.');
+    if (this.phase !== 'pick') return fail('잠시만요.');
+    if (!Number.isInteger(a.i) || a.i < 0 || a.i >= this.faces.length || this.taken[a.i] || this.open.includes(a.i)) return fail('뒤집을 수 없는 카드예요.');
+    this.open.push(a.i);
+    s.flips++;
+    s.miss = 0;
+    this.idle = 0;
+    if (this.open.length === 2) {
+      const [x, y] = this.open;
+      if (this.faces[x] === this.faces[y]) {
+        this.taken[x] = this.taken[y] = id;
+        s.score += this.faces[x] === STAR_CARD ? 2 : 1;
+        if (this.taken.every(Boolean)) this.finish();
+        else this.begin();
+        return OK;
+      }
+      this.phase = 'show';
+      this.endsAt = Date.now() + SHOW_MS;
+    }
+    this.host.views();
+    return OK;
+  }
+  private finish() {
+    this.phase = 'end';
+    this.over = true;
+    this.open = [];
+    this.host.views();
+    const here = this.seats.filter((s) => !s.gone);
+    const top = Math.max(0, ...here.map((s) => s.score));
+    const win = here.filter((s) => top > 0 && s.score === top);
+    const ok = here.filter((s) => s.flips >= 4).map((s) => s.id);
+    this.host.finish({
+      result: {
+        title: !win.length ? '게임 종료' : win.length > 1 ? '공동 1등' : `${win[0].nickname} 승리`,
+        sub: win.length ? `${top}점 · 별 카드는 2점` : '짝을 찾지 못했어요',
+        lines: [...this.seats].sort((a, b) => b.score - a.score).map((s) => ({ id: s.id, name: s.nickname, text: s.gone ? '나감' : `${s.score}점`, win: win.includes(s) })),
+      },
+      done: ok,
+      winners: win.map((s) => s.id).filter((id) => ok.includes(id)),
+    });
+  }
+  override leave(id: number) {
+    const k = this.seats.findIndex((x) => x.id === id);
+    super.leave(id);
+    if (k < 0 || this.seats[k].gone) return;
+    this.seats[k].gone = true;
+    if (this.over) return;
+    if (this.seats.filter((s) => !s.gone).length < 2) this.finish();
+    else if (this.turn === k) this.pass();
+    else this.host.views();
+  }
+  view(): PairsView {
+    return {
+      g: 'pairs', cols: this.cols,
+      // 덮인 카드의 그림은 누구에게도 보내지 않음
+      cards: this.faces.map((f, i) => (this.taken[i] || this.open.includes(i) ? f : -1)),
+      taken: this.taken, open: this.open, seats: this.seats.map(({ id, nickname, look, score, gone }) => ({ id, nickname, look, score, gone })),
+      turn: this.seats[this.turn].id, phase: this.phase, endsAt: this.endsAt,
     };
   }
 }

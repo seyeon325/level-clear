@@ -187,10 +187,8 @@ function buildMap(): WorldMap {
   add({ kind: 'rpsTable', x: px(31), y: px(15) - 2, foot: [30, 10] });
   house('talk', px(26), px(11) + 8);
   house('draw', px(47) - 8, px(11) + 8);
-  house('vr', px(55), px(11) + 8);
   house('board', px(65), px(11) + 8);
-  house('hide', px(7), px(20) + 8);
-  house('dig', px(18), px(20) + 8);
+  house('gift', px(18), px(20) + 8);
   house('sports', px(53), px(20) + 8);
   house('arena', px(65), px(20) + 8);
 
@@ -237,6 +235,15 @@ function buildMap(): WorldMap {
   for (const [x, y] of [[px(26) - 4, px(21) - 4], [px(26) - 4, px(23) + 8], [px(46) + 4, px(21) - 4], [px(46) + 4, px(23) + 8], [px(35) - 6, px(29) + 10], [px(37) + 6, px(29) + 10]])
     add({ kind: 'candyCane', x, y, foot: [5, 4], flip: x > px(36) });
   add({ kind: 'sleigh', x: px(32), y: px(26) + 4, foot: [34, 8] });
+
+  // 작은 눈사람 공원 두 곳 (북쪽 상가 길 · 서쪽 큰길)
+  for (const [cx, base] of [[px(55), px(11) + 2], [px(6), px(19) + 8]]) {
+    add({ kind: 'pineTall', x: cx - 30, y: base - 24, foot: [10, 6] });
+    add({ kind: 'pine', x: cx + 30, y: base - 22, foot: [10, 6] });
+    add({ kind: 'snowman', x: cx - 15, y: base - 4, foot: [14, 6] });
+    add({ kind: 'snowman', x: cx + 15, y: base - 4, foot: [14, 6], flip: true });
+    add({ kind: 'gifts', x: cx, y: base - 18, foot: [30, 8] });
+  }
 
   const trees: [number, number, PropKind][] = [
     [px(21) + 8, px(7), 'pineTall'], [px(51), px(7), 'pineTall'], [px(60), px(8), 'pine'],
@@ -291,10 +298,8 @@ function buildMap(): WorldMap {
     { id: 'stallSoup', name: '푸드코트', en: 'FOOD COURT', desc: '어묵과 라면', action: 'food', button: '메뉴 보기', x: px(17) + 12, y: px(7) + 12, r: 32 },
     { id: 'talk', name: '토크 라운지', en: 'TALK LOUNGE', desc: '선배님께 궁금한 것을 물어봐요.', action: 'qa', button: '선배님 Q&A', ...door(px(26), north) },
     { id: 'draw', name: '럭키 드로우', en: 'LUCKY DRAW', desc: '경품과 내 추첨 자격을 확인해요.', action: 'draw', button: '경품 · 자격 확인', ...door(px(47) - 8, north) },
-    { id: 'vr', name: 'VR 아케이드', en: 'VR ARCADE', desc: '강의실 VR 체험을 신청해요. 패스 2포인트!', action: 'vr', button: 'VR 참가 신청', ...door(px(55), north) },
-    { id: 'board', name: '보드게임 룸', en: 'BOARD GAME ROOM', desc: '라이어 게임과 오목', action: 'board', button: '보드게임 방 보기', ...door(px(65), north) },
-    { id: 'hide', name: '숨바꼭질 별장', en: 'HIDEOUT', desc: GAME_BY_ID.hide.desc, action: 'room', game: 'hide', button: '숨바꼭질 방 보기', ...door(px(7), mid) },
-    { id: 'dig', name: '발굴 작업실', en: 'WORKSHOP', desc: GAME_BY_ID.dig.desc, action: 'room', game: 'dig', button: '작업실 방 보기', ...door(px(18), mid) },
+    { id: 'board', name: '보드게임 룸', en: 'BOARD GAME ROOM', desc: '라이어 게임 · 오목 · 트리 사목 · 카드 짝 맞추기', action: 'board', button: '보드게임 방 보기', ...door(px(65), north) },
+    { id: 'gift', name: '선물 포장 공방', en: 'GIFT WORKSHOP', desc: GAME_BY_ID.gift.desc, action: 'room', game: 'gift', button: '포장 공방 방 보기', ...door(px(18), mid) },
     { id: 'sports', name: '스포츠 클럽', en: 'SPORTS CLUB', desc: GAME_BY_ID.dodge.desc, action: 'room', game: 'dodge', button: '피구 방 보기', ...door(px(53), mid) },
     { id: 'arena', name: '점령전 아레나', en: 'TERRITORY ARENA', desc: GAME_BY_ID.territory.desc, action: 'room', game: 'territory', button: '점령전 방 보기', ...door(px(65), mid) },
     { id: 'mafia', name: '마피아 캠프', en: 'CAMPFIRE MAFIA', desc: GAME_BY_ID.mafia.desc, action: 'room', game: 'mafia', button: '마피아 방 보기', x: mx, y: my, r: 54 },
@@ -311,10 +316,8 @@ function buildMap(): WorldMap {
     zone('expo', '졸업전시 애프터 갤러리', desc('expo'), 30, 4, 12, 10, 36, 4.6),
     zone('talk', '토크 라운지', desc('talk'), 22, 5, 8, 9, 26),
     zone('draw', '럭키 드로우', desc('draw'), 42, 5, 8, 9, 46.5),
-    zone('vr', 'VR 아케이드', desc('vr'), 51, 5, 8, 9),
     zone('board', '보드게임 룸', desc('board'), 61, 5, 9, 9, 65),
-    zone('hide', '숨바꼭질 별장', desc('hide'), 2, 14, 10, 8, 7),
-    zone('dig', '발굴 작업실', desc('dig'), 14, 14, 8, 8),
+    zone('gift', '선물 포장 공방', desc('gift'), 14, 14, 8, 8),
     zone('sports', '스포츠 클럽', desc('sports'), 49, 14, 8, 8),
     zone('arena', '점령전 아레나', desc('arena'), 61, 14, 9, 8, 65),
     zone('campfire', '모닥불 쉼터', '통나무에 둘러앉아 쉬어요. 여기서 하는 채팅은 모닥불 주변 사람에게만 전달돼요.', 3, 35, 15, 9, 11, 43.6),

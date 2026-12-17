@@ -11,10 +11,11 @@ import {
 import type { ActResult, Grade, MoveInput, ServerToClientEvents } from '../shared/protocol';
 import { BOT_FILL, BOT_NAMES, newMem, think, type BotMem } from './bots';
 import { LOOK_COUNT } from '../shared/constants';
-import { DigGame, DodgeGame, ExpoHall, HideGame, SnowGame, TerritoryGame } from './games/arena';
+import { DodgeGame, ExpoHall, SnowGame, TerritoryGame } from './games/arena';
 import { fail, OK, type Engine, type GP, type Host, type Outcome } from './games/base';
+import { GiftGame } from './games/gift';
 import { MafiaGame } from './games/mafia';
-import { LiarGame, OmokGame, RpsGame } from './games/table';
+import { FourGame, LiarGame, OmokGame, PairsGame, RpsGame } from './games/table';
 
 interface Member extends GP {
   gradeText: string;
@@ -25,7 +26,7 @@ interface Member extends GP {
   bot?: BotMem;
 }
 /** 바로 놀기로 열리는 게임: 규칙이 쉽고 여럿이 바로 할 수 있는 것 */
-const QUICK: GameId[] = ['territory', 'dodge', 'hide', 'rps'];
+const QUICK: GameId[] = ['territory', 'dodge', 'gift', 'rps'];
 const AUTO_MS = 15_000 / Math.max(1, Number(process.env.GAME_FAST) || 1);
 
 interface GRoom {
@@ -180,13 +181,14 @@ export class RoomManager {
     const h = this.host(r);
     switch (r.game) {
       case 'mafia': return new MafiaGame(h, list);
-      case 'hide': return new HideGame(h, list, r.opts);
+      case 'gift': return new GiftGame(h, list);
       case 'snow': return new SnowGame(h, list);
-      case 'dig': return new DigGame(h, list, r.opts);
       case 'territory': return new TerritoryGame(h, list);
       case 'liar': return new LiarGame(h, list);
       case 'dodge': return new DodgeGame(h, list);
       case 'omok': return new OmokGame(h, list);
+      case 'four': return new FourGame(h, list);
+      case 'pairs': return new PairsGame(h, list);
       case 'rps': return new RpsGame(h, list);
       default: throw new Error(`unknown game ${r.game}`);
     }
@@ -205,11 +207,9 @@ export class RoomManager {
         if (!e.over && r.phase === 'playing')
           for (const m of r.members.values()) if (m.bot && !e.over) think(e, m.id, m.bot, now, dt, (t) => void this.chat(m.id, t));
         if (e.arena && r.members.size) {
-          // 시야 제한이 없는 게임은 한 프레임을 모두에게 공유
-          const shared = r.game !== 'hide' ? e.frame(null) : null;
+          const f = e.frame(null);
           for (const m of r.members.values()) {
             if (m.away) continue;
-            const f = shared ?? e.frame(this.viewerId(r, m.id));
             if (f) this.hooks.volatileTo(m.id, 'gs', { t: now, p: f.p, x: f.x });
           }
         }
@@ -241,9 +241,9 @@ export class RoomManager {
     this.hooks.log(`방 개설: ${def.name} “${title}”`);
     return OK;
   }
-  private cleanOpts(o: RoomOpts | undefined): RoomOpts {
-    const s = Number(o?.seekers);
-    return { seekers: s === 1 || s === 2 ? s : 0, dig: o?.dig === 'sort' ? 'sort' : 'search' };
+  /** 지금은 방마다 따로 고를 설정이 없음 (예전 화면이 보낸 값은 무시) */
+  private cleanOpts(_o?: RoomOpts): RoomOpts {
+    return {};
   }
 
   private add(r: GRoom, pid: number, spectator: boolean): ActResult {
@@ -437,7 +437,7 @@ export class RoomManager {
       return OK;
     }
     const can = QUICK.filter((g) => !this.hooks.startBlock(g));
-    if (!can.length) return fail('지금 바로 열 수 있는 게임이 없어요. 눈 치우기나 발굴 작업실은 어때요?');
+    if (!can.length) return fail('지금 바로 열 수 있는 게임이 없어요. 조금 뒤에 다시 눌러주세요.');
     const game = can[this.quickN++ % can.length];
     const ok = this.create(pid, game, `바로 놀기 · ${GAME_BY_ID[game].name}`, GAME_BY_ID[game].max, false, {});
     if (!ok.ok) return ok;

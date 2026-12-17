@@ -14,16 +14,6 @@ export interface ArenaProp {
   w: number;
   h: number;
 }
-export interface HideSpot {
-  id: number;
-  k: string;
-  name: string;
-  /** 가구 바닥 중심 */
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
 export interface Arena {
   w: number;
   h: number;
@@ -31,135 +21,6 @@ export interface Arena {
   props: ArenaProp[];
   spawns: { x: number; y: number }[];
 }
-
-// ------------------------------------------------------------------ 숨바꼭질 별장
-
-export const SPOT_NAME: Record<string, string> = {
-  wardrobe: '옷장', curtain: '커튼 뒤', bed: '침대 아래', desk: '책상 아래', locker: '사물함', crate: '나무 상자', sofa: '소파 뒤', shed: '창고 선반', shelf: '책장 뒤',
-};
-export interface Villa extends Arena {
-  walls: ArenaProp[];
-  spots: HideSpot[];
-  rooms: { x: number; y: number; w: number; h: number; floor: string }[];
-  /** 술래 대기 장소 */
-  wait: { x: number; y: number };
-}
-
-function buildVilla(): Villa {
-  const W = 40;
-  const H = 28;
-  const grid = new CollisionGrid(px(W), px(H));
-  const walls: ArenaProp[] = [];
-  const wall = (x: number, y: number, w: number, h: number) => {
-    walls.push({ k: 'wall', x: px(x), y: px(y), w: px(w), h: px(h) });
-    grid.blockRect(px(x), px(y), px(w), px(h));
-  };
-  // 바깥벽
-  wall(0, 0, W, 2);
-  wall(0, 0, 1, H);
-  wall(W - 1, 0, 1, H);
-  wall(0, H - 1, W, 1);
-  // 안쪽 벽 (문 틈을 비워 둠)
-  wall(13, 2, 1, 4);
-  wall(13, 8, 1, 5);
-  wall(26, 2, 1, 4);
-  wall(26, 8, 1, 5);
-  wall(13, 15, 1, 5);
-  wall(13, 22, 1, 5);
-  wall(26, 15, 1, 5);
-  wall(26, 22, 1, 5);
-  wall(1, 13, 5, 2);
-  wall(8, 13, 11, 2);
-  wall(21, 13, 11, 2);
-  wall(34, 13, 5, 2);
-
-  const spots: HideSpot[] = [];
-  const spot = (k: string, cx: number, base: number, w: number, h: number) => {
-    const s: HideSpot = { id: spots.length, k, name: SPOT_NAME[k], x: px(cx), y: px(base), w, h };
-    spots.push(s);
-    grid.blockRect(s.x - w / 2, s.y - h, w, h);
-  };
-  // 침실
-  spot('wardrobe', 2.5, 3.4, 28, 22);
-  spot('curtain', 6, 2.6, 30, 10);
-  spot('bed', 10.5, 6.2, 34, 34);
-  spot('desk', 3, 11.5, 34, 16);
-  spot('crate', 11.5, 12, 20, 16);
-  // 거실
-  spot('sofa', 19.8, 7.6, 46, 16);
-  spot('curtain', 16, 2.6, 30, 10);
-  spot('curtain', 23.6, 2.6, 30, 10);
-  spot('shelf', 15.4, 11.6, 24, 18);
-  spot('crate', 24.6, 12, 20, 16);
-  // 서재
-  spot('shelf', 29, 3.6, 34, 22);
-  spot('shelf', 33, 3.6, 34, 22);
-  spot('desk', 35.5, 8.5, 34, 16);
-  spot('wardrobe', 37.4, 12.2, 28, 22);
-  spot('sofa', 29, 11.5, 40, 16);
-  // 부엌
-  spot('shed', 2.6, 16.6, 30, 18);
-  spot('locker', 6, 16.6, 20, 18);
-  spot('desk', 9, 21.5, 40, 18);
-  spot('crate', 2.4, 25.6, 20, 16);
-  spot('crate', 11.8, 25.8, 20, 16);
-  // 현관 홀
-  spot('wardrobe', 15.5, 16.8, 28, 22);
-  spot('wardrobe', 24.5, 16.8, 28, 22);
-  spot('sofa', 17, 25.6, 44, 16);
-  spot('curtain', 23.6, 15.7, 4, 4);
-  // 창고
-  spot('locker', 28, 16.6, 20, 18);
-  spot('locker', 29.5, 16.6, 20, 18);
-  spot('shed', 36.8, 17, 34, 20);
-  spot('crate', 31, 21, 20, 16);
-  spot('crate', 34.5, 22.5, 20, 16);
-  spot('crate', 28, 25.8, 20, 16);
-  spot('shed', 37, 25.8, 34, 18);
-  // 홀의 네 번째 자리는 장식 커튼이라 실제로는 쓰지 않음 → 제거
-  const fake = spots.findIndex((s) => s.w === 4);
-  if (fake >= 0) spots.splice(fake, 1);
-  spots.forEach((s, i) => (s.id = i));
-
-  const spawns: { x: number; y: number }[] = [];
-  for (let i = 0; i < 12; i++) spawns.push({ x: px(17 + (i % 6)) + 4, y: px(20 + Math.floor(i / 6) * 2) });
-  return {
-    w: px(W), h: px(H), grid, walls, spots, spawns,
-    props: [
-      { k: 'rug', x: px(16), y: px(8), w: px(8), h: px(4) },
-      { k: 'rug2', x: px(16.5), y: px(19), w: px(7), h: px(5) },
-      { k: 'fireplace', x: px(18.8), y: px(0.4), w: 36, h: 28 },
-    ],
-    rooms: [
-      { x: 1, y: 2, w: 12, h: 11, floor: 'wood' },
-      { x: 14, y: 2, w: 12, h: 11, floor: 'wood2' },
-      { x: 27, y: 2, w: 12, h: 11, floor: 'wood3' },
-      { x: 1, y: 15, w: 12, h: 12, floor: 'tile' },
-      { x: 14, y: 15, w: 12, h: 12, floor: 'wood' },
-      { x: 27, y: 15, w: 12, h: 12, floor: 'stone' },
-    ],
-    wait: { x: px(20), y: px(25.4) },
-  };
-}
-export const VILLA = buildVilla();
-/** 가구에 숨거나 조사할 수 있는 거리 */
-export const SPOT_REACH = 30;
-export function nearestSpot(x: number, y: number): HideSpot | null {
-  let best: HideSpot | null = null;
-  let bd = Infinity;
-  for (const s of VILLA.spots) {
-    const dx = Math.max(Math.abs(x - s.x) - s.w / 2, 0);
-    const dy = Math.max(y > s.y ? y - s.y : s.y - s.h - y, 0);
-    const d = Math.hypot(dx, dy);
-    if (d < bd && d <= SPOT_REACH) {
-      bd = d;
-      best = s;
-    }
-  }
-  return best;
-}
-/** 술래 시야 반지름 */
-export const SEEK_VISION = 104;
 
 // ------------------------------------------------------------------ 눈 치우기
 
@@ -232,8 +93,12 @@ export const DODGE = {
   court: { x: 64, y: 56, w: 320, h: 192 },
   ballR: 5,
   ballSpeed: 250,
-  catchMs: 450,
-  catchCool: 1400,
+  /** 받기를 누른 뒤 공을 받을 수 있는 시간 */
+  catchMs: 700,
+  catchCool: 1250,
+  /** 맞았다고 보는 거리 / 받는 자세일 때 공이 손에 닿는 거리 */
+  hitR: 10,
+  catchR: 17,
   ms: 150_000,
 };
 /** 팀·상태별로 설 수 있는 곳인지 (아웃되면 상대 코트 뒤쪽 외야) */

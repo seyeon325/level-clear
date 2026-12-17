@@ -426,10 +426,8 @@ interface HouseStyle {
 const HOUSE: Record<string, HouseStyle> = {
   talk: { name: '토크 라운지', wall: '#8a6a7c', wallD: '#6f5264', roof: '#4b5a78', roofD: '#39465f', trim: '#e8dfcf', kind: 'plank' },
   draw: { name: '럭키 드로우', wall: '#a54a40', wallD: '#83362f', roof: '#7a5a34', roofD: '#5e4426', trim: '#f2d08e', kind: 'plank' },
-  vr: { name: 'VR 아케이드', wall: '#3d4c66', wallD: '#2e3a50', roof: '#2d3647', roofD: '#222a38', trim: '#8fc3cf', kind: 'steel' },
   board: { name: '보드게임 룸', wall: '#97664a', wallD: '#794d36', roof: '#5d8064', roofD: '#42604b', trim: '#f1e8d8', kind: 'brick' },
-  hide: { name: '숨바꼭질 별장', wall: '#7d5838', wallD: '#614229', roof: '#6b3f3a', roofD: '#512e2a', trim: '#d9a65d', kind: 'log' },
-  dig: { name: '발굴 작업실', wall: '#8b94a0', wallD: '#6d7683', roof: '#6f5a42', roofD: '#554431', trim: '#c79a6c', kind: 'stone' },
+  gift: { name: '선물 포장 공방', wall: '#4f7a5c', wallD: '#3d6148', roof: '#a13c34', roofD: '#7d2c27', trim: '#f2d08e', kind: 'plank' },
   sports: { name: '스포츠 클럽', wall: '#c2b49c', wallD: '#a09179', roof: '#35506f', roofD: '#283d56', trim: '#b5483f', kind: 'plank' },
   arena: { name: '점령전 아레나', wall: '#6a7688', wallD: '#525d6e', roof: '#8a332e', roofD: '#6b2622', trim: '#d9a65d', kind: 'stone' },
 };
@@ -512,17 +510,16 @@ function house(id: string): PixelCanvas {
   // 돌 기단
   for (let x = 8; x < 80; x++) for (let y = base - 5; y < base; y++) pc.set(x, y, (x + (y & 2)) % 7 === 0 ? '#59626e' : '#7c8796');
   // 굴뚝
-  if (id !== 'vr' && id !== 'arena') {
+  if (id !== 'arena') {
     pc.rect(63, 8, 9, 20, '#7a5a4c');
     for (let y = 10; y < 28; y += 4) pc.hline(63, 71, y, '#5e4338');
     pc.rect(62, 6, 11, 3, P.snowLight);
   }
-  roofShape(pc, cx, 16, 29, id === 'vr' ? 76 : id === 'arena' ? 70 : 50, 84, s, id.length * 3 + id.charCodeAt(0));
+  roofShape(pc, cx, 16, 29, id === 'arena' ? 70 : 50, 84, s, id.length * 3 + id.charCodeAt(0));
   // 창문 · 문
-  const cold = id === 'vr';
-  litWindow(pc, 13, 64, 13, 12, s.trim, cold);
-  litWindow(pc, 62, 64, 13, 12, s.trim, cold);
-  doorArt(pc, cx, base, 16, 24, cold ? '#54637d' : id === 'draw' ? '#6b2622' : P.woodDark, s.trim);
+  litWindow(pc, 13, 64, 13, 12, s.trim);
+  litWindow(pc, 62, 64, 13, 12, s.trim);
+  doorArt(pc, cx, base, 16, 24, id === 'draw' ? '#6b2622' : P.woodDark, s.trim);
   // 간판
   const tw = measurePixelText(s.name, PIXEL_FONT) + 10;
   const sx = Math.round(cx - tw / 2);
@@ -546,25 +543,12 @@ function decorate(pc: PixelCanvas, id: string) {
     case 'draw':
       r(['..yy..yy..', '.y..yy..y.', 'rrrryyrrrr', 'rrrryyrrrr', 'yyyyyyyyyy', 'rrrryyrrrr', 'rrrryyrrrr', 'rrrryyrrrr', 'rrrryyrrrr'], 22, 14, { y: P.amberLight, r: '#d4695c' });
       break;
-    case 'vr':
-      r(['.ssssssssssssss.', 'ssllllllllllllss', 'ssldddlllldddlss', 'ssldddlllldddlss', 'ssllllllllllllss', '.sssssss.sssssss', '..sssss...sssss.'], 35, 4, { s: '#c6ced8', l: '#22303f', d: '#8fc3cf' });
-      pc.rect(42, 11, 3, 6, P.slateDark);
-      break;
     case 'board':
       r(['wwwwwwwww', 'wkwwwwwkw', 'wwwwwwwww', 'wwwwkwwww', 'wwwwwwwww', 'wkwwwwwkw', 'wwwwwwwww'], 22, 18, { w: P.cream, k: P.ink });
       break;
-    case 'hide':
-      // 다락 창 사이로 보이는 눈
-      pc.circle(44, 32, 6, P.woodDeep);
-      pc.circle(44, 32, 5, P.glow);
-      pc.rect(41, 31, 2, 3, P.ink);
-      pc.rect(46, 31, 2, 3, P.ink);
-      pc.hline(39, 48, 35, P.woodDark);
-      break;
-    case 'dig':
-      pc.line(36, 28, 50, 14, P.woodLight);
-      pc.line(37, 28, 51, 14, P.woodDark);
-      r(['..sss...', '.s...s..', 's.....ss', '.......s'], 45, 11, { s: P.stoneLight });
+    case 'gift':
+      // 지붕 위 커다란 선물 상자
+      r(['...rr..rr...', '..r..rr..r..', '...rrrrrr...', 'yyyyyrryyyyy', 'yyyyyrryyyyy', '.bbbbrrbbbb.', '.bbbbrrbbbb.', '.bbbbrrbbbb.', '.bbbbrrbbbb.', '.bbbbrrbbbb.'], 38, 8, { r: P.red, y: P.amberLight, b: P.amber });
       break;
     case 'sports':
       pc.circle(44, 24, 7, (dx, dy) => (Math.abs(dx) < 0.12 || Math.abs(dy) < 0.12 || Math.abs(Math.hypot(dx - 1.2, dy) - 0.85) < 0.1 || Math.abs(Math.hypot(dx + 1.2, dy) - 0.85) < 0.1 ? '#5c2a1d' : dx + dy > 0.6 ? '#b85f33' : '#dc7c48'));

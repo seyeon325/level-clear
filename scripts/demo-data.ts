@@ -14,7 +14,6 @@ for (const [i, b] of bots.entries()) {
   console.log(i, JSON.stringify(await b.lv({ op: 'wish', text: W[i % 8], anon: i % 5 === 0 })));
   if (i < 5) await b.lv({ op: 'ask', text: ['졸업작품 주제는 어떻게 정하셨어요?', '포트폴리오는 언제부터 준비하셨나요?', '가장 좋았던 수업이 궁금해요', '휴학 추천하시나요?', '팀플 잘하는 법 알려주세요!'][i], anon: i % 2 === 0 });
   await b.lv({ op: 'workNote', id: [1, 2, 3, 4, 5, 6, 7][i % 7], kind: i % 2 ? 'talk' : 'cheer', text: ['색감이 너무 예뻐요!', '직접 체험해보고 싶어요', '아이디어가 정말 좋아요'][i % 3], anon: false });
-  if (i < 4) await b.lv({ op: 'vrJoin', game: 'beat' });
   await sleep(60);
 }
 console.log('완료');

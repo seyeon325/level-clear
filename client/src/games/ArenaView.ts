@@ -192,6 +192,9 @@ export abstract class ArenaView {
   float(x: number, y: number, text: string, c = '#f2d08e') {
     this.floats.push({ x, y, text, t0: performance.now(), c });
   }
+  protected actorFlag(id: number) {
+    return this.actors.get(id)?.flag ?? 0;
+  }
   actorPos(id: number) {
     if (id === this.app.store.selfId && !this.watch) return { x: this.me.x, y: this.me.y };
     const a = this.actors.get(id);
@@ -257,9 +260,11 @@ export abstract class ArenaView {
     else this.Z = Math.max(2, Math.round(Math.min(W / 190, H / 210)));
     const vw = W / this.Z;
     const vh = H / this.Z;
-    const at = (p: number, v: number, full: number) => (v >= full ? (full - v) / 2 : Math.max(0, Math.min(full - v, p - v / 2)));
+    // 위쪽 끝에 서도 점수판에 가려지지 않게 그만큼 더 올려 봄
+    const head = this.watch ? 0 : (58 * this.dpr) / this.Z;
+    const at = (p: number, v: number, full: number, min = 0) => (v >= full + min ? (full - v) / 2 : Math.max(-min, Math.min(full - v, p - v / 2)));
     const cx = at(this.me.x, vw, this.w);
-    const cy = at(this.me.y - 8, vh, this.hgt);
+    const cy = at(this.me.y - 8, vh, this.hgt, head);
     this.cam = { x: Math.round(cx * this.Z) / this.Z, y: Math.round(cy * this.Z) / this.Z, w: vw, h: vh };
   }
 

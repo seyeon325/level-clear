@@ -4,7 +4,7 @@ import type { GameId } from '../../../shared/level';
 import type { WorldStore } from '../state/WorldStore';
 import { sfx, sound, type TrackId } from './Sound';
 
-const GAME_TRACK: Record<GameId, TrackId> = { mafia: 'night', hide: 'night', snow: 'calm', dig: 'calm', territory: 'game', liar: 'campfire', dodge: 'game', omok: 'calm', rps: 'game' };
+const GAME_TRACK: Record<GameId, TrackId> = { mafia: 'night', gift: 'game', snow: 'calm', territory: 'game', liar: 'campfire', dodge: 'game', omok: 'calm', four: 'calm', pairs: 'calm', rps: 'game' };
 
 export class SoundDirector {
   private zone: Zone | null = null;
@@ -40,11 +40,6 @@ export class SoundDirector {
       switch (d.k) {
         case 'snow': return void (d.by === s.selfId ? sfx('snow.dig') : sfx('snow.dig', { vol: 0.25 }));
         case 'find': return sfx('find');
-        case 'piece': return sfx('dig.pick', { vol: d.by === s.selfId ? 1 : 0.4 });
-        case 'gem': return sfx('find');
-        case 'inspect': return sfx('hide.knock');
-        case 'caught': return sfx('hide.caught');
-        case 'rustle': return sfx('hide.rustle');
         case 'throw': return sfx('ball.throw');
         case 'hit': return sfx('ball.hit');
         case 'catch': return sfx('ball.catch');

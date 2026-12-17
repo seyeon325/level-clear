@@ -2,17 +2,17 @@
  * 연습 봇 — 사람이 모자랄 때 방장이 부르는 상대. 서버 안에서만 움직이고 패스·포인트·추첨과는 아무 관계가 없습니다.
  * 봇도 참가자와 똑같이 자기에게 보이는 상태(view·frame)만 보고 판단합니다.
  */
-import { buildSnowField, DODGE, dodgeCanStand, nearestSpot, SNOW, TERRI, TERRITORY, VILLA } from '../shared/arena';
+import { buildSnowField, DODGE, dodgeCanStand, SNOW, TERRI, TERRITORY } from '../shared/arena';
 import { COLLISION_CELL, TILE } from '../shared/constants';
 import type { CollisionGrid } from '../shared/grid';
-import type { GameAct, GameId, Hand, LiarView, MafiaView, OmokView } from '../shared/level';
+import type { FourView, GameAct, GameId, Hand, LiarView, MafiaView, OmokView } from '../shared/level';
 import type { Dir } from '../shared/protocol';
 import { ArenaEngine, type Engine } from './games/base';
 import { wordsOf } from './games/words';
 
 export const BOT_NAMES = ['눈송이', '군밤', '코코아', '목도리', '고드름', '핫팩', '호빵', '털장갑', '캐럴', '솔방울', '썰매', '종소리'];
 /** '봇이랑 바로 연습'에서 채우는 전체 인원 (나 포함) */
-export const BOT_FILL: Record<GameId, number> = { mafia: 7, hide: 5, snow: 3, dig: 3, territory: 6, liar: 5, dodge: 6, omok: 2, rps: 4 };
+export const BOT_FILL: Record<GameId, number> = { mafia: 7, gift: 3, snow: 3, territory: 6, liar: 5, dodge: 6, omok: 2, four: 2, pairs: 3, rps: 4 };
 
 export interface BotMem {
   nextAct: number;
@@ -22,8 +22,10 @@ export interface BotMem {
   said: string;
   seen: string;
   seenAt: number;
+  /** 짝 맞추기에서 본 카드 (-1 = 본 것 같은데 기억나지 않음) */
+  known: Map<number, number>;
 }
-export const newMem = (): BotMem => ({ nextAct: 0, path: [], goal: '', until: 0, said: '', seen: '', seenAt: 0 });
+export const newMem = (): BotMem => ({ nextAct: 0, path: [], goal: '', until: 0, said: '', seen: '', seenAt: 0, known: new Map() });
 
 const rnd = <T>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)];
 const R = Math.random;
@@ -143,11 +145,43 @@ export function think(e: Engine, id: number, m: BotMem, now: number, dt: number,
       return void mafia(v, id, m, now, act, say);
     case 'liar':
       return void liar(v, id, m, now, act, say);
-    case 'dig': {
-      if (!ready || v.clearedAt) return;
-      const l = v.pieces.slice(-14);
-      const p = l.length ? rnd(l) : null;
-      if (p) act(p.k >= 10 ? { t: 'gem', id: p.id } : { t: 'sort', id: p.id, bin: p.k }, 1100, 1700);
+    case 'four': {
+      const p = v.players.find((q) => q.id === id);
+      if (!p || v.winner || v.turn !== p.stone) return void (m.seen = '');
+      if (m.seen !== 'turn') {
+        m.seen = 'turn';
+        m.nextAct = now + 900 + R() * 1400;
+        return;
+      }
+      if (ready) act({ t: 'drop', c: fourMove(v, p.stone) }, 600, 300);
+      return;
+    }
+    case 'pairs': {
+      // 공개된 카드만 보고 기억 (가끔 잊어버림)
+      v.cards.forEach((f, i) => f >= 0 && !v.taken[i] && !m.known.has(i) && m.known.set(i, R() < 0.6 ? f : -1));
+      if (v.turn !== id || v.phase !== 'pick') return void (m.seen = '');
+      const key = `${v.open.length}:${v.seats.find((s) => s.id === id)?.score}`;
+      if (m.seen !== key) {
+        m.seen = key;
+        m.nextAct = now + 800 + R() * 900;
+        return;
+      }
+      if (!ready) return;
+      const free = v.cards.map((_, i) => i).filter((i) => !v.taken[i] && !v.open.includes(i));
+      const know = (f: number) => free.filter((i) => m.known.get(i) === f);
+      let i = -1;
+      if (v.open.length) i = know(v.cards[v.open[0]])[0] ?? -1;
+      else for (const f of new Set(free.map((x) => m.known.get(x) ?? -1))) if (f >= 0 && know(f).length > 1) i = know(f)[0];
+      if (i < 0) i = rnd(free.filter((x) => !m.known.has(x)).length ? free.filter((x) => !m.known.has(x)) : free);
+      act({ t: 'flip', i }, 700, 500);
+      return;
+    }
+    case 'gift': {
+      if (!ready || v.phase !== 'play') return;
+      if (v.big) return void act({ t: 'pull' }, 170, 160);
+      const want = v.orders.map((o) => o.need[o.step]).filter((i) => v.mine.includes(i));
+      if (want.length) act({ t: 'put', item: want[0] }, 1300, 1300);
+      else m.nextAct = now + 350 + R() * 400;
       return;
     }
     case 'snow': {
@@ -187,53 +221,11 @@ export function think(e: Engine, id: number, m: BotMem, now: number, dt: number,
             best = c;
           }
         }
-        if (best >= 0) m.path = findPath(TERRITORY.grid, me.x, me.y, (best % TERRI.cols) * TILE + 8, Math.floor(best / TERRI.cols) * TILE + 11);
+        const it = v.items.map((i) => ({ i, d: Math.hypot(i[1] - me.x, i[2] - me.y) })).sort((a, b) => a.d - b.d)[0];
+        if (it && it.d < 170 && R() < 0.4) m.path = findPath(TERRITORY.grid, me.x, me.y, it.i[1], it.i[2]);
+        else if (best >= 0) m.path = findPath(TERRITORY.grid, me.x, me.y, (best % TERRI.cols) * TILE + 8, Math.floor(best / TERRI.cols) * TILE + 11);
       }
       follow(v.me.speed * 0.78);
-      return;
-    }
-    case 'hide': {
-      if (!me || v.me.role === 'watch') return;
-      const run = (key: string, x: number, y: number, near: number) => {
-        if (m.goal !== key) {
-          m.goal = key;
-          m.path = findPath(VILLA.grid, me.x, me.y, x, y, near);
-        }
-      };
-      if (v.me.role === 'hider') {
-        if (v.me.spot !== null) return;
-        if (!m.goal) {
-          const s = rnd(VILLA.spots);
-          run(`s${s.id}`, s.x, s.y + 8, 14);
-          m.until = now + R() * 4000;
-        }
-        if (now < m.until) return halt();
-        if (follow(v.me.speed * 0.85) && ready) {
-          const s = nearestSpot(me.x, me.y);
-          if (!s || !act({ t: 'hide', spot: s.id }, 400, 400)) m.goal = '';
-        }
-        return;
-      }
-      if (v.phase !== 'seeking') return;
-      const prey = e.frame(id)?.p.find((q) => q[0] !== id && !v.seekers.includes(q[0]));
-      if (prey) {
-        if (now > m.until) {
-          m.until = now + 350;
-          m.path = findPath(VILLA.grid, me.x, me.y, prey[1], prey[2]);
-          m.goal = 'chase';
-        }
-        follow(v.me.speed * 0.8);
-        return;
-      }
-      if (!m.goal || m.goal === 'chase') {
-        const s = rnd([...VILLA.spots].sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y)).slice(1, 9));
-        run(`s${s.id}`, s.x, s.y + 8, 14);
-      }
-      if (follow(v.me.speed * 0.75) && ready) {
-        const s = nearestSpot(me.x, me.y);
-        if (s) act({ t: 'inspect', spot: s.id }, 2000, 1500);
-        m.goal = '';
-      }
       return;
     }
     case 'dodge': {
@@ -400,4 +392,28 @@ export function omokMove(v: OmokView, me: 1 | 2): number {
     }
   }
   return best;
+}
+
+/** 사목: 이기는 수 → 막는 수 → 바로 위를 내주지 않는 가운데 쪽 (가끔 실수) */
+export function fourMove(v: FourView, me: 1 | 2): number {
+  const { cols, rows, board } = v;
+  const row = (c: number, b = board) => {
+    for (let y = rows - 1; y >= 0; y--) if (!b[y * cols + c]) return y;
+    return -1;
+  };
+  const wins = (b: number[], c: number, y: number, s: number) => {
+    const at = (x: number, yy: number) => (x < 0 || yy < 0 || x >= cols || yy >= rows ? 0 : x === c && yy === y ? s : b[yy * cols + x]);
+    return [[1, 0], [0, 1], [1, 1], [1, -1]].some(([dx, dy]) => {
+      let n = 1;
+      for (const k of [1, -1]) for (let i = 1; i < 4 && at(c + dx * i * k, y + dy * i * k) === s; i++) n++;
+      return n >= 4;
+    });
+  };
+  const can = Array.from({ length: cols }, (_, c) => c).filter((c) => row(c) >= 0);
+  for (const s of [me, 3 - me]) for (const c of can) if (wins(board, c, row(c), s) && (s === me || R() < 0.85)) return c;
+  const score = (c: number) => {
+    const y = row(c);
+    return -Math.abs(c - 3) + R() * 2.5 - (y > 0 && wins(board, c, y - 1, 3 - me) && R() < 0.85 ? 10 : 0);
+  };
+  return can.map((c) => [score(c), c]).sort((a, b) => b[0] - a[0])[0]?.[1] ?? 0;
 }

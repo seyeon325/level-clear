@@ -180,10 +180,10 @@ export class WorldScene extends Phaser.Scene {
       if (p.kind === 'campfire') this.addCampfire(p.x, p.y);
       if (p.kind === 'lamp') this.addGlow(p.x, p.y - 36, 'glow', 0.5, 0.62);
       if (p.kind === 'lantern') this.addGlow(p.x, p.y - 17, 'glow', 0.45, 0.5);
-      if (p.kind === 'house') for (const dx of [-25, 24]) this.addGlow(p.x + dx, p.y - 20, p.label === 'vr' ? 'glowCold' : 'glow', 0.32, 0.5);
+      if (p.kind === 'house') for (const dx of [-25, 24]) this.addGlow(p.x + dx, p.y - 20, 'glow', 0.32, 0.5);
       if (p.kind === 'stall') this.addGlow(p.x, p.y - 26, 'glow', 0.35, 0.9);
       if (p.kind === 'expo') this.addGlow(p.x, p.y - 22, 'glowCold', 0.3, 1.4);
-      if (p.kind === 'house' && p.label !== 'vr' && p.label !== 'arena') this.addSmoke(p.x + 23, p.y - 84);
+      if (p.kind === 'house' && p.label !== 'arena') this.addSmoke(p.x + 23, p.y - 84);
       if (p.kind === 'bigTree') {
         this.add.image(p.x, p.y, 'treeDeco').setOrigin(0.5, 1).setDepth(p.y + 0.2);
         // 장식은 밤 조명 위에서도 또렷하게

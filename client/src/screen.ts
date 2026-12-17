@@ -15,8 +15,7 @@ import { villageStill } from './ui/LoginScreen';
 import { WorldOverlay } from './ui/WorldOverlay';
 import './styles/screen.css';
 
-const no3 = (n: number) => String(n).padStart(3, '0');
-const FRONT: ScreenView[] = ['start', 'qa', 'vr', 'schedule'];
+const FRONT: ScreenView[] = ['start', 'qa', 'schedule'];
 
 export async function joinUrl(): Promise<string> {
   const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
@@ -128,19 +127,6 @@ export async function runScreen(root: HTMLElement, splash: HTMLElement) {
         next.length ? h('div', { class: 'sc-next' }, h('small', {}, '공감 많은 질문'), ...next.map((n) => h('p', {}, h('b', {}, String(n.likes)), n.text))) : null),
     );
   };
-  const vr = () => {
-    const v = store.ev.vr;
-    const name = (id: string) => v.games.find((g) => g.id === id)?.name ?? id;
-    const play = v.queue.filter((q) => q.status === 'play');
-    const wait = v.queue.filter((q) => q.status === 'wait');
-    const person = (q: { no: number; nickname: string; game: string }) => h('li', {}, h('b', {}, `No.${no3(q.no)}`), h('span', {}, q.nickname), h('em', {}, name(q.game)));
-    fill(
-      front,
-      h('div', { class: 'sc-vr' }, h('h1', {}, 'VR ARCADE'),
-        h('section', {}, h('h2', {}, '지금 플레이'), play.length ? h('ul', {}, ...play.map(person)) : h('p', { class: 'sc-empty' }, '지금 비어 있어요'), h('h2', {}, `다음 차례 ${wait.length}명`), wait.length ? h('ol', {}, ...wait.slice(0, 5).map(person)) : h('p', { class: 'sc-empty' }, '바로 할 수 있어요. VR 존으로 오세요!')),
-        h('section', {}, h('h2', {}, '최고 기록'), v.top.length ? h('ol', {}, ...v.top.slice(0, 8).map((r, i) => h('li', {}, h('b', {}, String(i + 1)), h('span', {}, r.nickname), h('em', {}, name(r.game)), h('i', {}, (r.score ?? 0).toLocaleString())))) : h('p', { class: 'sc-empty' }, '아직 기록이 없어요'))),
-    );
-  };
   const schedule = () => {
     const now = new Date(store.serverNow()).toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' });
     const rows = store.ev.schedule;
@@ -172,7 +158,6 @@ export async function runScreen(root: HTMLElement, splash: HTMLElement) {
     }
     if (v === 'rooms') rooms();
     if (v === 'qa') qa();
-    if (v === 'vr') vr();
     if (v === 'schedule') schedule();
   };
   store.on('event', () => render());

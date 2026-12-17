@@ -3,7 +3,6 @@
  *   npx tsx scripts/bots.ts --n 60 --url http://localhost:3000 --sec 60            마을을 돌아다니고 게임 방을 만들어 실제로 플레이
  *   npx tsx scripts/bots.ts --n 8 --from 20 --follow                                사람이 만든 대기방에 들어가 함께 플레이 (화면 점검용)
  */
-import { nearestSpot, VILLA } from '../shared/arena';
 import { WORLD_H, WORLD_W } from '../shared/constants';
 import { GAMES, type GameId } from '../shared/level';
 import { WORLD } from '../shared/map';
@@ -20,7 +19,7 @@ const SEC = Number(arg('sec', '0'));
 const FOLLOW = arg('follow', '') === '1';
 const QUIET = arg('quiet', '') === '1';
 const NAMES = ['하늘', '도윤', '서아', '지호', '유나', '민재', '소율', '이안', '채원', '건우', '나은', '시우', '다온', '은호', '가람'];
-const TALK = ['여기 트리 예쁘다', '붕어빵 먹을 사람?', '한 판 더 할래요?', 'VR 줄 길어요?', '종강이다!', '선배님 안녕하세요', '모닥불로 오세요'];
+const TALK = ['여기 트리 예쁘다', '붕어빵 먹을 사람?', '한 판 더 할래요?', '선물 포장 같이 할 사람?', '종강이다!', '선배님 안녕하세요', '모닥불로 오세요'];
 const rnd = <T>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
 
 const lat: number[] = [];
@@ -106,18 +105,6 @@ async function brain(b: Bot, i: number, stop: () => boolean) {
       if (speed) b.step(Math.cos(dir), Math.sin(dir), speed * 0.92, dt);
     };
     switch (v.g) {
-      case 'hide':
-        if (v.me.role === 'hider' && v.me.spot === null) {
-          const s = nearestSpot(b.x, b.y);
-          if (s && slow && Math.random() < 0.5) go({ t: 'hide', spot: s.id });
-          else roam(v.me.speed);
-        } else if (v.me.role === 'seeker') {
-          roam(v.me.speed);
-          const s = nearestSpot(b.x, b.y);
-          if (s && slow && v.phase === 'seeking') go({ t: 'inspect', spot: s.id });
-        }
-        if (b.x < 20 || b.x > VILLA.w - 20) dir = Math.random() * 6.28;
-        break;
       case 'snow':
         roam(v.me.speed * 0.6);
         if (Math.random() < 0.18) go({ t: 'dig' });
@@ -161,14 +148,22 @@ async function brain(b: Bot, i: number, stop: () => boolean) {
         }
         break;
       }
-      case 'dig': {
-        if (!slow) break;
-        const gone = new Set(b.deltas.flatMap((d) => (d.k === 'piece' || d.k === 'gem' ? [d.id] : [])));
-        const l = v.pieces.filter((p) => !gone.has(p.id)).slice(-4);
-        if (l.length) {
-          const p = rnd(l);
-          go(p.k >= 10 ? { t: 'gem', id: p.id } : { t: 'sort', id: p.id, bin: p.k });
+      case 'four': {
+        const me = v.players.find((p) => p.id === b.id);
+        if (slow && me && !v.winner && v.turn === me.stone) go({ t: 'drop', c: rnd([0, 1, 2, 3, 4, 5, 6].filter((c) => !v.board[c])) });
+        break;
+      }
+      case 'pairs':
+        if (slow && v.turn === b.id && v.phase === 'pick') go({ t: 'flip', i: rnd(v.cards.map((c, i) => (c < 0 ? i : -1)).filter((i) => i >= 0)) });
+        break;
+      case 'gift': {
+        if (v.phase !== 'play') break;
+        if (v.big) {
+          if (Math.random() < 0.3) go({ t: 'pull' });
+          break;
         }
+        const item = v.orders.map((o) => o.need[o.step]).find((x) => v.mine.includes(x));
+        if (slow && item !== undefined) go({ t: 'put', item });
         break;
       }
     }

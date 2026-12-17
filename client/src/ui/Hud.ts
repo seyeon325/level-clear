@@ -9,7 +9,7 @@ import { App } from './App';
 import { ChatBar } from './ChatBar';
 import { btn, fill, h, icon } from './dom';
 import { Joystick } from './Joystick';
-import { openBag, openDraw, openFood, openInfo, openMenu, openPass, openQa, openSettings, openTree, openVr, passNo } from './menus';
+import { openBag, openDraw, openFood, openInfo, openMenu, openPass, openQa, openSettings, openTree, passNo } from './menus';
 import { openLobby, openRooms } from './rooms';
 import { openEmoteMenu, openPlayerMenu } from './SocialMenu';
 
@@ -239,8 +239,6 @@ export class Hud {
         return void openTree(a);
       case 'qa':
         return void openQa(a);
-      case 'vr':
-        return openVr(a);
       case 'draw':
         return openDraw(a);
       case 'info':

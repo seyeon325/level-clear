@@ -1,161 +1,15 @@
-/** 숨바꼭질 · 눈 치우기 · 점령전 · 피구 */
+/** 눈 치우기 · 점령전 · 피구 */
 import {
-  buildSnowField, DODGE, dodgeCanStand, nearestSpot, SEEK_VISION, SNOW, TEAM_COLORS, TERRI, TERRITORY, VILLA,
+  buildSnowField, DODGE, dodgeCanStand, SNOW, TEAM_COLORS, TERRI, TERRITORY,
 } from '../../../shared/arena';
-import type { DodgeView, GameDelta, GameView, HideView, SnowView, TerritoryView } from '../../../shared/level';
+import type { DodgeView, GameDelta, GameView, SnowView, TerritoryView } from '../../../shared/level';
 import { sfx } from '../audio/Sound';
 import { buildProp, snowman } from '../game/art/props';
 import type { PropKind } from '../../../shared/map';
 import type { App } from '../ui/App';
 import { fill, h } from '../ui/dom';
-import { bakeDodge, bakeSnowBase, bakeTerritory, bakeVilla, ballArt, drawChar, paintSnowCell, pillarArt, spotArt, teamTile, snap } from './arenaArt';
-import { ArenaView, type Act, type G, type Item } from './ArenaView';
-
-// ------------------------------------------------------------------ 숨바꼭질
-
-export class HideArena extends ArenaView {
-  private v!: HideView;
-  private img = bakeVilla();
-  private spots = VILLA.spots.map((s) => ({ s, img: spotArt(s), shake: 0 }));
-  private cool = 0;
-  private marks: { x: number; y: number; t0: number; kind: 'step' | 'rustle' }[] = [];
-  private stat = h('div', { class: 'g-stat' });
-  private near: number | null = null;
-
-  constructor(app: App, watch: boolean) {
-    super(app, VILLA.w, VILLA.h, watch);
-    this.hud.append(this.stat);
-  }
-  protected canStand(x: number, y: number) {
-    return VILLA.grid.canStand(x, y);
-  }
-  protected info(v: GameView) {
-    return (v as HideView).me;
-  }
-  protected override onView(view: GameView, first: boolean) {
-    const v = view as HideView;
-    const was = this.v;
-    this.v = v;
-    if (first || was?.phase !== v.phase || was.me.role !== v.me.role) {
-      const role = v.me.role;
-      if (first && role !== 'watch') this.app.toast(role === 'seeker' ? '당신은 술래예요. 30초 뒤에 움직일 수 있어요.' : '가구 가까이 가서 숨으세요!', '', 4000);
-    }
-    if (v.me.role === 'watch' && !this.watch) {
-      this.watch = true;
-    }
-    if (was && was.left > 1 && v.left === 1 && v.phase === 'seeking') this.app.toast(v.me.role === 'hider' ? '당신이 마지막 생존자예요! 조금만 더 버텨요.' : '이제 한 명 남았어요!', v.me.role === 'hider' ? 'gain' : '', 3200);
-    fill(
-      this.stat,
-      h('b', {}, v.me.role === 'seeker' ? '술래' : v.me.role === 'hider' ? (v.me.spot !== null ? '숨는 중' : '숨는 사람') : v.me.found ? '잡혔어요 · 관전 중' : '관전 중'),
-      h('span', {}, `남은 사람 ${v.left}/${v.total}`),
-      v.news ? h('em', {}, v.news) : null,
-    );
-  }
-  protected override get selfHidden() {
-    return this.v.me.spot !== null;
-  }
-  protected override tick(t: number) {
-    const v = this.v;
-    const r = v.me.role;
-    this.near = null;
-    const list: Act[] = [];
-    if (!this.watch && v.phase !== 'end') {
-      if (r === 'hider' && v.me.spot !== null) list.push({ key: 'un', label: '나오기', fn: () => void this.ga({ t: 'unhide' }), cls: 'main' });
-      else if (r === 'hider' || (r === 'seeker' && v.phase === 'seeking')) {
-        const s = nearestSpot(this.me.x, this.me.y);
-        if (s) {
-          this.near = s.id;
-          if (r === 'hider') list.push({ key: `h${s.id}`, label: `${s.name}에 숨기`, fn: () => void this.ga({ t: 'hide', spot: s.id }), cls: 'main' });
-          else {
-            const wait = this.cool > t;
-            list.push({ key: `i${s.id}${wait}`, label: wait ? '숨 고르는 중…' : `${s.name} 조사`, fn: () => !wait && void this.ga({ t: 'inspect', spot: s.id }), cls: wait ? '' : 'main' });
-          }
-        }
-      }
-    }
-    this.setActs(list);
-    for (const p of this.frameX) if (!this.marks.some((m) => m.x === p[0] && m.y === p[1])) this.marks.push({ x: p[0], y: p[1], t0: t, kind: 'step' });
-    this.frameX = [];
-    this.marks = this.marks.filter((m) => t - m.t0 < 1600);
-  }
-  protected override delta(d: GameDelta) {
-    const now = performance.now();
-    if (d.k === 'cool') this.cool = now + d.ms;
-    if (d.k === 'inspect') {
-      const s = this.spots[d.spot];
-      if (!s) return;
-      s.shake = now + 420;
-      this.burst(s.s.x, s.s.y - 14, ['#d9ccb6', '#a87b52'], 8, 34);
-      this.float(s.s.x, s.s.y - 10, d.hit.length ? '찾았다!' : '비어 있어요', d.hit.length ? '#f2d08e' : '#bbcbd5');
-    }
-    if (d.k === 'caught') {
-      this.burst(d.x, d.y - 12, ['#f2d08e', '#d9796c', '#ffffff'], 16, 60);
-      const n = this.v.names[d.id]?.[0];
-      if (n) this.float(d.x, d.y, `${n} 발견!`);
-    }
-    if (d.k === 'rustle') for (const [x, y] of d.spots) this.marks.push({ x, y, t0: now, kind: 'rustle' });
-  }
-  protected who(id: number) {
-    const n = this.v.names[id];
-    return n ? { name: n[0], look: n[1], color: this.v.seekers.includes(id) ? '#f0988b' : undefined } : null;
-  }
-  protected ground(g: G) {
-    this.base(g, this.img);
-  }
-  protected items(t: number): Item[] {
-    const mine = this.v.me.spot;
-    return this.spots.map(({ s, img, shake }) => ({
-      y: s.y - 1,
-      draw: (g) => {
-        const dx = shake > t ? Math.round(Math.sin(t / 22) * 1.6) : 0;
-        g.fillStyle = 'rgba(10,14,22,0.25)';
-        g.fillRect(s.x - s.w / 2, s.y - 2, s.w, 4);
-        g.drawImage(img, Math.round(s.x - img.width / 2) + dx, Math.round(s.y - img.height));
-        if (this.near === s.id || mine === s.id) {
-          const x = Math.round(s.x - img.width / 2) - 2;
-          const y = Math.round(s.y - img.height) - 2;
-          g.fillStyle = '#f2d08e';
-          const w = img.width + 4;
-          const hh = img.height + 4;
-          for (const [a, b, c, d] of [[0, 0, 5, 1], [0, 0, 1, 5], [w - 5, 0, 5, 1], [w - 1, 0, 1, 5], [0, hh - 1, 5, 1], [0, hh - 5, 1, 5], [w - 5, hh - 1, 5, 1], [w - 1, hh - 5, 1, 5]]) g.fillRect(x + a, y + b, c, d);
-        }
-        if (mine === s.id) {
-          const me = this.who(this.app.store.selfId!);
-          if (me) {
-            const by = s.y - img.height - 5 + Math.round(Math.sin(t / 400));
-            drawChar(g, me.look, s.x, by, 0, false, t, 0.75);
-          }
-        }
-      },
-    }));
-  }
-  protected override over(g: G, t: number) {
-    const seeker = this.v.me.role === 'seeker';
-    const c = this.cam;
-    if (seeker) {
-      const gr = g.createRadialGradient(this.me.x, this.me.y - 8, SEEK_VISION * 0.62, this.me.x, this.me.y - 8, SEEK_VISION * 1.12);
-      const k = this.v.phase === 'hiding' ? 1 : 0.93;
-      gr.addColorStop(0, `rgba(9,12,20,${this.v.phase === 'hiding' ? 0.9 : 0.12})`);
-      gr.addColorStop(1, `rgba(9,12,20,${k})`);
-      g.fillStyle = gr;
-    } else g.fillStyle = 'rgba(16,24,46,0.3)';
-    g.fillRect(c.x, c.y, c.w, c.h);
-    for (const m of this.marks) {
-      const a = (t - m.t0) / 1600;
-      if (a < 0) continue;
-      g.globalAlpha = 1 - a;
-      g.fillStyle = m.kind === 'step' ? '#bbcbd5' : '#f2d08e';
-      if (m.kind === 'step') {
-        g.fillRect(m.x - 4, m.y - 2, 3, 2);
-        g.fillRect(m.x + 1, m.y + 1, 3, 2);
-      } else {
-        const r = 4 + a * 10;
-        for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1]]) g.fillRect(Math.round(m.x + dx * r) - 1, Math.round(m.y - 10 + dy * r) - 1, 2, 2);
-      }
-      g.globalAlpha = 1;
-    }
-  }
-}
+import { bakeDodge, bakeSnowBase, bakeTerritory, ballArt, drawChar, drawItem, paintSnowCell, pillarArt, teamTile, snap } from './arenaArt';
+import { ArenaView, type G, type Item } from './ArenaView';
 
 // ------------------------------------------------------------------ 눈 치우기
 
@@ -172,6 +26,9 @@ export class SnowArena extends ArenaView {
   private bar = h('i', {});
   private label = h('span', {});
   private mine = h('b', {});
+  private man = snowman().flush();
+  /** 눈보라가 몰아치는 동안 (performance.now) */
+  private storm = 0;
 
   constructor(app: App, watch: boolean) {
     super(app, SNOW.cols * 16, SNOW.rows * 16, watch);
@@ -179,7 +36,13 @@ export class SnowArena extends ArenaView {
     this.layer.height = this.hgt;
     this.lg = this.layer.getContext('2d')!;
     this.hud.append(h('div', { class: 'g-stat' }, this.mine, h('div', { class: 'g-bar' }, this.bar), this.label));
-    if (!watch) this.setActs([{ key: 'dig', label: '눈 치우기', fn: () => this.dig(), cls: 'main big', hold: 340 }]);
+    this.tick();
+  }
+  private get plow() {
+    return !!this.actorFlag(this.app.store.selfId ?? -1);
+  }
+  protected override tick() {
+    if (!this.watch) this.setActs([{ key: 'dig', label: this.plow ? '제설기!' : '눈 치우기', fn: () => this.dig(), cls: 'main big', hold: 340 }]);
   }
   private dig() {
     void this.ga({ t: 'dig' }, true);
@@ -211,7 +74,7 @@ export class SnowArena extends ArenaView {
     const my = work[this.app.store.selfId ?? -1] ?? 0;
     this.mine.textContent = clearedAt ? '모두 치웠어요!' : my >= goal ? '활동 인증 완료' : `인증까지 ${goal - my}`;
     this.bar.style.width = `${(done / total) * 100}%`;
-    this.label.textContent = `함께 ${Math.round((done / total) * 100)}%`;
+    this.label.textContent = `함께 ${Math.round((done / total) * 100)}% · 눈사람 부품 ${this.v.parts}/4`;
   }
   protected override delta(d: GameDelta) {
     if (d.k === 'snow') {
@@ -225,6 +88,37 @@ export class SnowArena extends ArenaView {
       this.v.done = d.done;
       this.v.work[d.by] = d.work;
       this.swing.set(d.by, performance.now());
+      this.stats();
+    }
+    if (d.k === 'blizzard') {
+      this.storm = performance.now() + (d.soon ? 3200 : 3800);
+      if (d.soon) {
+        this.app.toast('눈보라가 몰려와요! 치운 길에 눈이 조금 쌓여요.', '', 3000);
+        sfx('act.plane');
+        return;
+      }
+      for (const [c, n] of d.c) this.v.depth[c] = n;
+      for (const [c] of d.c) {
+        const i = c % SNOW.cols;
+        const j = Math.floor(c / SNOW.cols);
+        for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) if (i + x >= 0 && j + y >= 0 && i + x < SNOW.cols && j + y < SNOW.rows) paintSnowCell(this.lg, this.v.depth, i + x, j + y);
+      }
+      this.v.done = d.done;
+      this.stats();
+    }
+    if (d.k === 'items') this.v.items = d.l;
+    if (d.k === 'got') {
+      this.burst(d.x, d.y - 8, ['#f2d08e', '#d4505a', '#ffffff'], 16, 70);
+      this.float(d.x, d.y, '제설기 출동!');
+      sfx('find');
+    }
+    if (d.k === 'man') {
+      this.v.parts = d.parts;
+      if (!d.parts) {
+        this.burst(d.x, d.y, ['#ffffff', '#e4ecf2', '#f2d08e'], 30, 90);
+        this.app.toast('눈사람 완성! 모두 잠깐 제설기를 타요.', 'gain', 3000);
+        sfx('quest');
+      }
       this.stats();
     }
     if (d.k === 'find') {
@@ -241,10 +135,26 @@ export class SnowArena extends ArenaView {
     this.base(g, this.img);
     this.base(g, this.layer);
   }
-  protected override actor(g: G, id: number, _f: number, look: number, x: number, y: number, dir: number, moving: boolean, t: number) {
+  protected override actor(g: G, id: number, flag: number, look: number, x: number, y: number, dir: number, moving: boolean, t: number) {
     const s = t - (this.swing.get(id) ?? -9e9);
     const sw = s < 260 ? Math.sin((s / 260) * Math.PI) : 0;
     const shovel = () => {
+      if (flag & 1) {
+        // 제설기: 넓은 노란 날
+        const [bx, by, w, hh] = [[-11, 1, 22, 7], [-11, -13, 22, 6], [-17, -12, 6, 16], [11, -12, 6, 16]][dir];
+        const X = Math.round(x + bx);
+        const Y = Math.round(y + by + sw * 2);
+        g.fillStyle = '#141a24';
+        g.fillRect(X - 1, Y - 1, w + 2, hh + 2);
+        g.fillStyle = '#f2c45a';
+        g.fillRect(X, Y, w, hh);
+        g.fillStyle = '#d4505a';
+        if (w > hh) for (let i = 2; i < w; i += 6) g.fillRect(X + i, Y, 3, hh);
+        else for (let i = 2; i < hh; i += 6) g.fillRect(X, Y + i, w, 3);
+        g.fillStyle = '#fff1c4';
+        g.fillRect(X, Y, w, 1);
+        return;
+      }
       const [dx, dy] = [[5, 2], [5, -4], [-9, 0], [9, 0]][dir];
       const px = Math.round(x + dx * (1 + sw * 0.5));
       const py = Math.round(y - 5 + dy - sw * 5);
@@ -264,7 +174,12 @@ export class SnowArena extends ArenaView {
     if (dir !== 1) shovel();
   }
   protected items(): Item[] {
-    return this.sprites.map((s) => ({ y: s.y, draw: (g) => g.drawImage(s.img, Math.round(s.x - s.img.width / 2), Math.round(s.y - s.img.height)) }));
+    const t = performance.now();
+    return [
+      ...this.sprites.map((s) => ({ y: s.y, draw: (g: G) => g.drawImage(s.img, Math.round(s.x - s.img.width / 2), Math.round(s.y - s.img.height)) })),
+      ...this.v.men.map(([x, y]) => ({ y, draw: (g: G) => g.drawImage(this.man, Math.round(x - this.man.width / 2), Math.round(y - this.man.height)) })),
+      ...this.v.items.map(([, x, y, k]) => ({ y, draw: (g: G) => drawItem(g, x, y, k, t) })),
+    ];
   }
   protected override over(g: G, t: number) {
     const c = this.cam;
@@ -277,10 +192,15 @@ export class SnowArena extends ArenaView {
       g.fillStyle = gr;
       g.fillRect(s.x - 80, s.y - 90, 160, 160);
     }
+    const wild = this.storm > performance.now();
+    if (wild) {
+      g.fillStyle = 'rgba(226,236,246,0.16)';
+      g.fillRect(c.x, c.y, c.w, c.h);
+    }
     g.fillStyle = '#fff';
-    for (let i = 0; i < 40; i++) {
-      const x = c.x + ((((i * 97.3 + t * 0.006 * (1 + (i % 3))) % c.w) + c.w) % c.w);
-      const y = c.y + ((i * 53.7 + t * 0.018 * (1 + (i % 4) * 0.4)) % c.h);
+    for (let i = 0; i < (wild ? 130 : 40); i++) {
+      const x = c.x + ((((i * 97.3 + t * (wild ? 0.16 : 0.006) * (1 + (i % 3))) % c.w) + c.w) % c.w);
+      const y = c.y + ((i * 53.7 + t * (wild ? 0.07 : 0.018) * (1 + (i % 4) * 0.4)) % c.h);
       g.globalAlpha = 0.6;
       g.fillRect(Math.round(x), Math.round(y), 1 + (i % 5 === 0 ? 1 : 0), 1 + (i % 5 === 0 ? 1 : 0));
     }
@@ -338,7 +258,7 @@ export class TerritoryArena extends ArenaView {
     this.v = v;
     this.lg.clearRect(0, 0, this.w, this.hgt);
     v.tiles.forEach((t, c) => this.set(c, t));
-    if (first && v.me.team >= 0) this.app.toast(`${TEAM_COLORS[v.me.team].name} 팀이에요. 달린 자리가 우리 색으로 바뀌어요!`, '', 4000);
+    if (first && v.me.team >= 0) this.app.toast(`${TEAM_COLORS[v.me.team].name} 팀이에요. 달린 자리가 우리 색으로 바뀌고, 아이템을 주우면 바로 써요!`, '', 4500);
     if (was?.phase === 'count' && v.phase === 'play') sfx('go');
     let total = 0;
     const n = new Array<number>(v.teams).fill(0);
@@ -352,6 +272,23 @@ export class TerritoryArena extends ArenaView {
     fill(this.bar, ...p.map((x, i) => h('div', { class: i === this.v.me.team ? 'me' : '', style: `flex:${Math.max(x, 6)};background:${TEAM_COLORS[i].dark}` }, h('span', {}, `${TEAM_COLORS[i].name} ${Math.round(x)}%`))));
   }
   protected override delta(d: GameDelta) {
+    if (d.k === 'items') {
+      this.v.items = d.l;
+      if (d.rush) {
+        this.app.toast('마지막 20초! 아이템이 쏟아져요!', 'gain', 2600);
+        sfx('ui.notice');
+      }
+      return;
+    }
+    if (d.k === 'got') {
+      const c = TEAM_COLORS[this.v.players[d.by]?.[2] ?? 0];
+      this.float(d.x, d.y, ['펑!', '쫙!', '슝~'][d.kind], c.light);
+      this.burst(d.x, d.y - 6, [c.color, c.light, '#ffffff'], d.kind === 2 ? 14 : 34, d.kind === 2 ? 60 : 130, 3);
+      const near = Math.hypot(d.x - this.me.x, d.y - this.me.y) < 160;
+      if (near || d.by === this.app.store.selfId) sfx(d.kind === 0 ? 'fw.boom' : d.kind === 1 ? 'ball.throw' : 'pose.jump');
+      if (d.by === this.app.store.selfId && d.kind === 2) this.app.toast('장화를 신었어요! 6초 동안 빨라요.', 'gain', 2000);
+      return;
+    }
     if (d.k !== 'tiles') return;
     for (const [c, t] of d.c) {
       this.v.tiles[c] = t;
@@ -394,16 +331,28 @@ export class TerritoryArena extends ArenaView {
     this.base(g, this.img);
     this.base(g, this.layer);
   }
-  protected override actor(g: G, id: number, _f: number, look: number, x: number, y: number, dir: number, moving: boolean, t: number) {
+  protected override actor(g: G, id: number, flag: number, look: number, x: number, y: number, dir: number, moving: boolean, t: number) {
     const c = TEAM_COLORS[this.v.players[id]?.[2] ?? 0];
+    if (flag & 8) {
+      // 장화를 신으면 뒤로 바람 줄
+      const [bx, by] = [[0, -1], [0, 1], [1, 0], [-1, 0]][dir];
+      g.fillStyle = '#fff1c4';
+      for (let i = 0; i < 4; i++) {
+        const k = 8 + ((t / 24 + i * 7) % 18);
+        g.fillRect(Math.round(x + bx * k + (by ? (i - 1.5) * 5 : 0)), Math.round(y - 8 + by * k + (bx ? (i - 1.5) * 5 : 0)), bx ? 5 : 1, bx ? 1 : 5);
+      }
+    }
     g.fillStyle = c.light;
-    g.fillRect(snap(x) - 7, snap(y) - 2, 14, 4);
     g.fillStyle = c.dark;
     g.fillRect(snap(x) - 6, snap(y) - 1, 12, 2);
     drawChar(g, look, x, y, dir, moving, t);
   }
   protected items(): Item[] {
-    return TERRITORY.props.map((p) => ({ y: p.y + p.h, draw: (g) => g.drawImage(this.pillar, p.x - 2, p.y + p.h - 64) }));
+    const t = performance.now();
+    return [
+      ...TERRITORY.props.map((p) => ({ y: p.y + p.h, draw: (g: G) => g.drawImage(this.pillar, p.x - 2, p.y + p.h - 64) })),
+      ...this.v.items.map(([, x, y, k]) => ({ y, draw: (g: G) => drawItem(g, x, y, k, t) })),
+    ];
   }
   protected override top(g: G, _x: unknown, _y: unknown, k: number) {
     if (this.v.phase === 'count') drawCount(g, this.app, this.v.endsAt, k, this.canvas.width, this.canvas.height);
@@ -449,7 +398,7 @@ export class DodgeArena extends ArenaView {
     const v = view as DodgeView;
     const was = this.v;
     this.v = v;
-    if (first && v.me.team >= 0) this.app.toast(`${TEAM_COLORS[v.me.team].name} 팀! 공에 닿으면 주워요.`, '', 4000);
+    if (first && v.me.team >= 0) this.app.toast(`${TEAM_COLORS[v.me.team].name} 팀! 공에 닿으면 주워요. 날아오면 ‘받기’!`, '', 4500);
     if (was?.phase === 'count' && v.phase === 'play') sfx('go');
     fill(this.stat, ...v.alive.map((n, i) => h('div', { class: i === v.me.team ? 'me' : '', style: `flex:1;background:${TEAM_COLORS[i].dark}` }, h('span', {}, `${TEAM_COLORS[i].name} ${n}명`))));
   }

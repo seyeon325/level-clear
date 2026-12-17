@@ -489,55 +489,429 @@
   touch-action: manipulation;
 }
 
-.dig {
-  background: #2a221c;
+/* ------------------------------------------------------------ 선물 포장 공방 */
+.gift {
+  background: #33231d;
+  touch-action: manipulation;
+  user-select: none;
 }
-.dig-table {
-  height: auto;
-  max-width: min(680px, 84vh);
-  aspect-ratio: 8 / 5;
-  touch-action: none;
-  cursor: grab;
+.table-game.gift {
+  gap: 10px;
 }
-.dig .dim {
+.gift canvas {
+  image-rendering: pixelated;
+}
+.gf-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.gf-score b {
+  font: 400 24px/28px var(--pixel-b);
+  color: var(--light-l);
+}
+.gf-score span {
+  margin-left: 2px;
+  font: 12px var(--pixel);
+}
+.gf-goal {
+  position: relative;
+  flex: 1;
+  height: 14px;
+  margin: 0 10px;
+  background: #1d1411;
+  box-shadow: 0 0 0 2px #6d4a2e;
+}
+.gf-goal i {
+  display: block;
+  height: 100%;
+  background: var(--light);
+  transition: width 0.3s;
+}
+.gf-goal em {
+  position: absolute;
+  top: -5px;
+  margin-left: -10px;
+  width: 20px;
   text-align: center;
+  font: normal 20px/24px var(--body);
+  color: #7a6552;
+  text-shadow: 0 0 2px #1d1411, 0 0 2px #1d1411;
 }
-.dig-bins {
+.gf-goal em.on {
+  color: #ffd866;
+}
+.gf-combo {
+  min-width: 62px;
+  text-align: right;
+  font: 12px/20px var(--pixel);
+  color: #d8c3a8;
+}
+.gf-combo.on {
+  font: 400 12px/20px var(--pixel-b);
+  color: #ffd866;
+}
+.gf-belt {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
+  min-height: 158px;
+  padding: 8px 6px 14px;
+  background: repeating-linear-gradient(90deg, #4a3a34 0 14px, #433430 14px 28px) bottom / 100% 12px no-repeat, #261a16;
+  box-shadow: inset 0 0 0 2px #5a4030;
 }
-.dig-bins button {
+.gf-order {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 2px 6px;
-  background: #4d3f32;
-  box-shadow: inset 0 0 0 2px #78634e, inset 0 10px 0 0 #33291f;
+  gap: 6px;
+  padding: 10px 2px 6px;
+  background: #f1e4cb;
+  box-shadow: inset 0 0 0 2px #b9946a;
+  animation: gf-in 0.25s ease-out;
+}
+.gf-order > canvas {
+  width: 72px;
+  height: 72px;
+  max-width: 100%;
+  object-fit: contain;
+}
+.gf-order > small {
+  position: absolute;
+  top: -7px;
+  padding: 0 6px;
+  background: var(--red);
+  color: #fff;
   font: 12px/18px var(--pixel);
 }
-.dig-bins canvas {
-  width: 44px;
-  height: 44px;
+.gf-order.rush {
+  background: #ffe9b0;
+  box-shadow: inset 0 0 0 2px var(--red);
 }
-.dig-bins .hot {
-  box-shadow: inset 0 0 0 2px var(--light-l), inset 0 10px 0 0 #33291f;
+.gf-order.hurry {
+  animation: gf-hurry 0.5s steps(2) infinite;
 }
-.dig-gems {
+.gf-order.go {
+  animation: gf-go 0.42s ease-in forwards;
+}
+.gf-order.go strong {
+  position: absolute;
+  top: 4px;
+  font: 400 24px/28px var(--pixel-b);
+  color: var(--red);
+}
+.gf-need {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  gap: 1px;
+}
+.gf-need span {
+  position: relative;
+  display: block;
+  padding: 2px;
+  opacity: 0.55;
+}
+.gf-need canvas {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+.gf-need .ok {
+  opacity: 0.22;
+}
+.gf-need .next canvas {
+  width: 27px;
+  height: 27px;
+}
+.gf-need .next {
+  opacity: 1;
+  background: #fff;
+  box-shadow: 0 0 0 2px #d4505a;
+  animation: gf-next 0.8s steps(2) infinite;
+}
+@media (min-width: 520px) {
+  .gf-need canvas {
+    width: 27px;
+    height: 27px;
+  }
+  .gf-need .next canvas {
+    width: 36px;
+    height: 36px;
+  }
+  .gf-need {
+    height: 42px;
+  }
+}
+.gf-bar {
+  width: calc(100% - 12px);
+  height: 6px;
+  background: #cdb48d;
+}
+.gf-bar i {
+  display: block;
+  height: 100%;
+  background: #4f9a67;
+}
+.gf-order.hurry .gf-bar i {
+  background: var(--red);
+}
+.gf-news {
+  min-height: 22px;
+  text-align: center;
+  font-size: 14px;
+  word-break: keep-all;
+  color: #e6d5bb;
+}
+.gf-news.bad {
+  color: #f0988b;
+}
+.gf-news.hot {
+  color: #ffd866;
+  font-weight: 700;
+}
+.gf-team {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 14px;
-  font-size: 13px;
+  gap: 6px;
 }
-.dig-gems span {
-  display: inline-flex;
+.gf-team:empty {
+  display: none;
+}
+.gf-mate {
+  flex: 1 1 150px;
+  display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px;
+  background: rgba(20, 13, 10, 0.5);
+  font-size: 12px;
 }
-.dig-gems canvas {
-  width: 24px;
-  height: 24px;
+.gf-mate b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 62px;
+}
+.gf-mate > span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.gf-mate > span canvas {
+  width: 18px;
+  height: 18px;
+}
+.gf-mine {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.gf-mine[data-n='3'],
+.gf-mine[data-n='6'] {
+  grid-template-columns: repeat(3, 1fr);
+}
+.gf-mine button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: clamp(84px, 18vh, 150px);
+  padding: 8px 2px;
+  background: #5a4232;
+  box-shadow: inset 0 0 0 2px #8d6a4a, inset 0 -6px 0 0 #402d21;
+  touch-action: none;
+}
+.gf-mine button canvas {
+  width: 36px;
+  height: 36px;
+}
+.gf-mine button span {
+  font: 12px/16px var(--pixel);
+  color: #f1e4cb;
+  white-space: nowrap;
+}
+.gf-mine .k1 {
+  background: #3f4a3e;
+  box-shadow: inset 0 0 0 2px #74896c, inset 0 -6px 0 0 #2c352b;
+}
+.gf-mine .k2 {
+  background: #56374a;
+  box-shadow: inset 0 0 0 2px #92667f, inset 0 -6px 0 0 #3d2535;
+}
+.gf-mine[data-n='3'] button {
+  min-height: clamp(116px, 24vh, 200px);
+}
+.gf-mine[data-n='12'] button {
+  min-height: clamp(72px, 12vh, 110px);
+}
+@media (min-height: 700px) {
+  .gf-mine[data-n='4'] button canvas {
+    width: 54px;
+    height: 54px;
+  }
+}
+.gf-mine[data-n='3'] button canvas {
+  width: 54px;
+  height: 54px;
+}
+.gf-mine button.hit {
+  animation: gf-hit 0.14s;
+}
+.gf-mine.shake {
+  animation: gf-shake 0.3s;
+}
+.gf-big {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  max-width: none !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+  background: rgba(24, 14, 12, 0.92);
+}
+.gf-big h3 {
+  font: 400 24px/34px var(--pixel-b);
+  color: #ffd866;
+}
+.gf-big > canvas {
+  width: 144px;
+  height: 144px;
+}
+.gf-big .g-bar {
+  width: min(300px, 84%);
+  height: 16px;
+}
+.gf-big .btn {
+  width: min(300px, 84%);
+  min-height: 92px;
+  font: 400 24px/30px var(--pixel-b);
+  touch-action: none;
+}
+.gf-big em {
+  font: 400 24px/28px var(--pixel);
+}
+.gf-big.hit > canvas {
+  animation: gf-hit 0.14s;
+}
+@keyframes gf-in {
+  from { transform: translateX(40px); opacity: 0; }
+}
+@keyframes gf-go {
+  to { transform: translateY(-70px) scale(0.7); opacity: 0; }
+}
+@keyframes gf-hurry {
+  50% { background: #f7c9bd; }
+}
+@keyframes gf-next {
+  50% { box-shadow: 0 0 0 2px #f2c45a; }
+}
+@keyframes gf-hit {
+  50% { transform: scale(0.92); }
+}
+@keyframes gf-shake {
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gf-order, .gf-order.hurry, .gf-need .next, .gf-mine.shake { animation: none; }
+}
+
+/* ------------------------------------------------------------ 트리 사목 · 카드 짝 맞추기 */
+.four {
+  background: #18261f;
+}
+.four-board {
+  max-width: min(448px, 64vh);
+  aspect-ratio: 448 / 416;
+  height: auto;
+  image-rendering: pixelated;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.orn {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #c2453f;
+  box-shadow: inset 0 -5px 0 0 #8f2c2a, 0 0 0 2px #f6e6e0;
+}
+.orn.o2 {
+  background: #eab54a;
+  box-shadow: inset 0 -5px 0 0 #a8701f, 0 0 0 2px #fbe7a4;
+}
+.pairs {
+  background: #1f2a3c;
+}
+.pr-seats {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.pr-seats b {
+  font: 400 12px/18px var(--pixel-b);
+  color: var(--light-l);
+}
+.pr-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), 1fr);
+  gap: 6px;
+  max-width: min(520px, 72vh);
+}
+.pr-card {
+  aspect-ratio: 5 / 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: repeating-linear-gradient(45deg, #8f2c2a 0 6px, #a63a36 6px 12px);
+  box-shadow: inset 0 0 0 3px #f1e4cb, inset 0 0 0 5px #6b2320;
+  opacity: 1;
+}
+.pr-grid.mine .pr-card:not(.up) {
+  cursor: pointer;
+  box-shadow: inset 0 0 0 3px #ffd866, inset 0 0 0 5px #6b2320;
+}
+.pr-card.up {
+  background: #f6ecd8;
+  box-shadow: inset 0 0 0 3px #b9946a;
+  animation: pr-up 0.18s ease-out;
+}
+.pr-card.up.star {
+  background: #fff3c2;
+}
+.pr-card.got {
+  background: #3a465a;
+  box-shadow: none;
+}
+.pr-card.got canvas {
+  opacity: 0.45;
+}
+.pr-card.got.me {
+  background: #5d5230;
+}
+.pr-card.got.me canvas {
+  opacity: 0.85;
+}
+.pr-card.no {
+  box-shadow: inset 0 0 0 3px var(--red-l);
+}
+.pr-card canvas {
+  width: 72%;
+  max-width: 72px;
+  height: auto;
+  image-rendering: pixelated;
+}
+@keyframes pr-up {
+  from { transform: scaleX(0.1); }
 }
 
 /* ------------------------------------------------------------ 가위바위보 · 전시 (공식 톤: 흰 바탕 · 시안) */

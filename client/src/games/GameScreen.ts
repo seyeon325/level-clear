@@ -3,13 +3,12 @@ import { GAME_BY_ID, type GameChat, type GameId, type GameView } from '../../../
 import { sfx } from '../audio/Sound';
 import type { App } from '../ui/App';
 import { btn, fill, h, icon } from '../ui/dom';
-import { DodgeArena, HideArena, SnowArena, TerritoryArena } from './arenas';
-import { DigUi, LiarUi, MafiaUi, OmokUi, RpsUi, type GameUi } from './tables';
+import { DodgeArena, SnowArena, TerritoryArena } from './arenas';
+import { FourUi, GiftUi, PairsUi } from './party';
+import { LiarUi, MafiaUi, OmokUi, RpsUi, type GameUi } from './tables';
 
 function build(app: App, v: GameView, watch: boolean): GameUi | null {
   switch (v.g) {
-    case 'hide':
-      return new HideArena(app, watch);
     case 'snow':
       return new SnowArena(app, watch);
     case 'territory':
@@ -24,8 +23,12 @@ function build(app: App, v: GameView, watch: boolean): GameUi | null {
       return new RpsUi(app);
     case 'omok':
       return new OmokUi(app);
-    case 'dig':
-      return new DigUi(app);
+    case 'four':
+      return new FourUi(app);
+    case 'pairs':
+      return new PairsUi(app);
+    case 'gift':
+      return new GiftUi(app);
     default:
       return null;
   }

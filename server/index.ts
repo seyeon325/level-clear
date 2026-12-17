@@ -770,15 +770,6 @@ function handleLv(socket: IOSocket, m: { session: Session; info: PlayerInfo; no:
       if (r.on && !r.q.preset && store.grant(n, 'qa')) store.coins(n, COIN.social, '선배님 Q&A');
       return { ok: true, on: r.on };
     }
-    case 'vrJoin': {
-      const r = store.vrJoin(n, String(req.game));
-      if (r.ok) sendEvent();
-      return r;
-    }
-    case 'vrLeave':
-      store.vrLeave(n);
-      sendEvent();
-      return { ok: true };
     case 'endingList':
       return { ok: true, wishes: show.wishes, works: show.works };
     // -------------------------------------------------------------- 졸업전시
@@ -856,7 +847,7 @@ function handleAdm(req: AdmReq): AdmRes {
       store.save();
       if (was !== req.mode) {
         const text: Partial<Record<Mode, string>> = {
-          free: '자유 활동 시간이에요! 게임 방을 열고, 전시를 보고, VR도 체험해보세요.',
+          free: '자유 활동 시간이에요! 게임 방을 열고, 전시도 천천히 둘러보세요.',
           official: '곧 공식 프로그램이 시작돼요. 진행 중인 게임은 마저 끝내도 괜찮아요.',
           qa: '선후배 Q&A 시간이에요. 강의실 앞 화면을 봐주세요!',
           lucky: '곧 럭키 드로우가 시작돼요. 진행 중인 게임은 마저 끝내고 앞 화면을 봐주세요!',

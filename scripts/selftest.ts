@@ -6,11 +6,13 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { nearestSpot, SEEK_VISION, VILLA } from '../shared/arena';
-import { MAFIA_ROLE_NAME, MAFIA_SIDE, mafiaRoles } from '../shared/level';
+import { DODGE } from '../shared/arena';
+import { DEFAULT_SCHEDULE, MAFIA_ROLE_NAME, MAFIA_SIDE, mafiaRoles } from '../shared/level';
 import type { MafiaRole } from '../shared/level';
+import { DodgeGame, SnowGame, TerritoryGame } from '../server/games/arena';
 import { MafiaGame } from '../server/games/mafia';
-import type { DigView, DodgeView, GameId, HideView, LiarView, MafiaView, OmokView, RpsView, SnowView, TerritoryView } from '../shared/level';
+import { LevelStore } from '../server/LevelStore';
+import type { DodgeView, FourView, GameDelta, GameId, GiftView, LiarView, MafiaView, OmokView, PairsView, RpsView, SnowView, TerritoryView } from '../shared/level';
 import { Bot, sleep, until, URL_ } from './lib';
 
 const PW = 'selftest-pw';
@@ -79,6 +81,95 @@ const bye = (bs: Bot[]) =>
     b.sock.emit('leave');
     setTimeout(() => b.close(), 100);
   });
+
+/** 기믹과 기록 이전을 서버 없이 확인 */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function partyUnit() {
+  const mk = (G: any, n: number) => {
+    const deltas: GameDelta[] = [];
+    const host = new Proxy({}, { get: (_t, k) => (k === 'delta' ? (d: GameDelta) => deltas.push(d) : () => undefined) });
+    const g = new G(host, Array.from({ length: n }, (_, i) => ({ id: i + 1, nickname: `P${i + 1}`, look: 0, grade: 1 }))) as any;
+    g.start();
+    return { g, deltas };
+  };
+  const walk = (g: any, id: number, dx: number) => {
+    const m = g.mv.get(id);
+    m.lastAt = Date.now() - 500;
+    m.budget = 40;
+    g.move(id, [m.x + dx, m.y, 3, 1]);
+  };
+  const { g: t, deltas: td } = mk(TerritoryGame, 4);
+  t.phase = 'play';
+  t.endsAt = Date.now() + 60_000;
+  const count = () => t.tiles.filter((x: number) => x === t.team.get(1)).length;
+  const [x0, y0] = [t.mv.get(1).x, t.mv.get(1).y];
+  const dir = x0 < 300 ? 4 : -4;
+  for (const [kind, name, min] of [[0, '물감 폭탄', 10], [1, '십자 물감', 8]] as [number, string, number][]) {
+    const was = count();
+    t.items = [[kind + 1, t.mv.get(1).x + dir, y0, kind]];
+    walk(t, 1, dir);
+    ok(count() - was >= min && !t.items.length, `점령전 ${name}: 줍자마자 주변이 칠해짐`, count() - was);
+  }
+  const sp = t.view(1).me.speed;
+  t.items = [[9, t.mv.get(1).x + dir, y0, 2]];
+  walk(t, 1, dir);
+  ok(t.view(1).me.speed > sp && t.view(2).me.speed === sp && td.some((d) => d.k === 'got' && d.kind === 2), '점령전 장화: 주운 사람만 빨라짐');
+  t.boots.tick(Date.now() + 99_000, () => undefined);
+  ok(t.view(1).me.speed === sp, '장화 시간이 끝나면 원래 속도');
+  t.nextItem = 0;
+  t.tick(Date.now(), 0.05);
+  ok(t.items.length === 1 && t.items[0][1] % 16 === 8, '점령전 아이템이 시간마다 놓임', t.items);
+
+  const { g: s, deltas: sd } = mk(SnowGame, 2);
+  s.items = [[1, s.mv.get(1).x + 4, s.mv.get(1).y, 3]];
+  walk(s, 1, 4);
+  ok(s.plow.has(1) && !s.plow.has(2) && s.frame().p.find((q: number[]) => q[0] === 1)[5] === 1, '눈 치우기 제설기: 주운 사람만 탐');
+  const cells = () => s.depth.filter((d: number, i: number) => d !== s.field.start[i]).length;
+  s.depth = s.field.start.map((d: number) => (d ? 3 : 0));
+  s.field.start = [...s.depth];
+  s.total = s.left = s.depth.reduce((a: number, b: number) => a + b, 0);
+  s.act(1, { t: 'dig' });
+  ok(cells() >= 3, '제설기는 한 번에 넓게 치움', cells());
+  s.depth = s.depth.map((d: number, i: number) => (i % 2 ? 0 : d));
+  s.left = s.depth.reduce((a: number, b: number) => a + b, 0);
+  const left = s.left;
+  s.storm.at = 0;
+  s.tick(Date.now(), 0.05);
+  ok(s.left === left && sd.some((d) => d.k === 'blizzard' && d.soon), '눈보라: 먼저 알려줌');
+  s.storm.at = 0;
+  s.tick(Date.now(), 0.05);
+  ok(s.left > left && s.left - left <= 36 && s.left === s.depth.reduce((a: number, b: number) => a + b, 0), '눈보라: 치운 자리에 조금만 다시 쌓임', s.left - left);
+  for (let k = 0; k < 4; k++) s.part(100, 100);
+  ok(s.men.length === 1 && s.plow.has(2), '눈사람 완성: 모두 제설기');
+
+  const toss = (catching: boolean, gap: number) => {
+    const { g: d } = mk(DodgeGame, 4);
+    d.phase = 'play';
+    d.endsAt = Date.now() + 60_000;
+    const by = [...d.team.entries()].find(([, tm]: any) => tm === 0)![0];
+    const to = [...d.team.entries()].find(([, tm]: any) => tm === 1)![0];
+    const m = d.mv.get(to);
+    if (catching) d.act(to, { t: 'throw', a: 0 });
+    Object.assign(d.balls[0], { x: m.x - 4, y: m.y - 9 - gap, vx: 60, vy: 0, held: null, by });
+    d.tick(Date.now(), 0.05);
+    return d.out.has(to) ? 'hit' : d.out.has(by) ? 'catch' : 'miss';
+  };
+  ok(toss(false, 0) === 'hit' && toss(true, 0) === 'catch', '피구: 받는 자세면 받고, 아니면 아웃');
+  ok(toss(true, 14) === 'catch' && toss(false, 14) === 'miss' && DODGE.catchMs >= 650, '피구: 받을 때는 조금 빗나간 공도 손에 닿음');
+
+  const st = new LevelStore(path.join(mkdtempSync(path.join(tmpdir(), 'level-old-')), 'level.json'));
+  const old = JSON.parse(JSON.stringify(st.d));
+  old.fix = 1;
+  old.screen = 'vr';
+  old.closedGames = ['hide', 'mafia'];
+  old.schedule = [{ time: '16:40', title: '입장 · 굿즈 · 푸드코트 · VR 자유 체험' }, { time: '17:30', title: '자유 활동 — 웹 게임 · VR · 애프터 갤러리' }];
+  old.passes = { 7: { no: 7, owner: null, nickname: '옛기록', grade: 1, gradeText: '', look: 0, firstAt: 1, blocked: false, muted: false, excluded: false, code: 'ABCD', coins: 22, inv: { cake: 1 }, acts: { 'g:hide': { by: 'play', at: 1 }, 'g:dig': { by: 'play', at: 1 }, vr: { by: 'admin', at: 1 }, msg: { by: 'play', at: 1 } }, items: [], seen: [] } };
+  old.vrRecords = [{ id: 1, no: 7, nickname: '옛기록', game: 'beat', score: 100, at: 1 }];
+  ok(st.load(old), '이전 기록 불러오기');
+  const me = st.my(7) as any;
+  ok(me.points === 5 && me.coins === 22 && me.acts.includes('g:hide') && me.acts.includes('g:dig') && me.eligible && me.vr.length === 1, '없앤 게임으로 받은 포인트·코인·VR 기록 유지', me);
+  ok(st.d.screen === 'start' && st.d.closedGames.join() === 'mafia' && st.d.schedule[0].title === DEFAULT_SCHEDULE[0].title && st.d.schedule[1].title === DEFAULT_SCHEDULE[5].title, '시간표·화면 설정만 새 구성으로', [st.d.screen, st.d.schedule]);
+}
 
 /** 직업 능력을 하나씩 확인 (서버 없이 게임 규칙만) */
 function mafiaUnit() {
@@ -348,79 +439,75 @@ const tests: Record<string, () => Promise<void>> = {
       await sleep(150);
     }
   },
-  async hide() {
-    const bs = await party(5);
-    await roomOf(bs, 'hide', { seekers: 1 });
-    const v = (b: Bot) => b.view as HideView;
-    const sk = bs.find((b) => v(b).me.role === 'seeker')!;
-    const hs = bs.filter((b) => b !== sk);
-    for (const b of bs) Object.assign(b, { x: v(b).me.x, y: v(b).me.y });
-    ok(v(sk).me.speed === 0, '준비 시간에는 술래 이동 불가');
-    const walk = async (b: Bot, gx: number, gy: number, sp: number, stop: () => boolean) => {
-      const C = 8;
-      const g = VILLA.grid;
-      const key = (i: number, j: number) => j * 1000 + i;
-      const s = [Math.round(b.x / C), Math.round(b.y / C)];
-      const prev = new Map<number, number>([[key(s[0], s[1]), -1]]);
-      const q = [s];
-      let end = -1;
-      while (q.length) {
-        const [i, j] = q.shift()!;
-        if (Math.hypot(i * C - gx, j * C - gy) < 14) {
-          end = key(i, j);
-          break;
+  async party() {
+    partyUnit();
+    const bs = await party(3);
+    await roomOf(bs, 'gift');
+    const v = (b: Bot) => b.view as GiftView;
+    const all = bs.flatMap((b) => v(b).mine);
+    ok(all.length === 12 && new Set(all).size === 12 && bs.every((b) => v(b).mine.length === 4), '선물 포장: 재료 12가지를 셋이 겹치지 않게 나눔', bs.map((b) => v(b).mine));
+    await until(() => v(bs[0]).phase === 'play', 3000, '포장 시작');
+    ok(!(await bs[0].ga({ t: 'put', item: v(bs[1]).mine[0] })).ok, '다른 사람이 가진 재료는 올릴 수 없음');
+    const first = v(bs[0]).mine.join();
+    let big = false;
+    const playing = () => bs[0].room?.phase === 'playing';
+    while (playing()) {
+      if (v(bs[0]).big) {
+        big = true;
+        await Promise.all(bs.map((b) => b.ga({ t: 'pull' })));
+      } else
+        for (const b of bs) {
+          const item = v(b).orders.map((o) => o.need[o.step]).find((x) => v(b).mine.includes(x));
+          if (item !== undefined) await b.ga({ t: 'put', item });
         }
-        for (const [a, c] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const ni = i + a;
-          const nj = j + c;
-          if (ni < 0 || nj < 0 || prev.has(key(ni, nj)) || !g.canStand(ni * C, nj * C)) continue;
-          prev.set(key(ni, nj), key(i, j));
-          q.push([ni, nj]);
-        }
-      }
-      if (end < 0) return false;
-      const steps: number[] = [];
-      for (let k = end; k !== -1; k = prev.get(k)!) steps.unshift(k);
-      for (const k of steps) {
-        if (stop()) return false;
-        b.x = (k % 1000) * C;
-        b.y = Math.floor(k / 1000) * C;
-        b.sock.emit('gi', [b.x, b.y, 0, 1]);
-        await sleep((C / sp) * 1000);
-      }
-      return true;
-    };
-    const near = VILLA.spots.map((s) => ({ s, d: Math.hypot(s.x - hs[0].x, s.y - hs[0].y) })).sort((a, b) => a.d - b.d).map((e) => e.s);
-    let spot: ReturnType<typeof nearestSpot> = null;
-    for (const s of near.slice(0, 5)) {
-      if (!(await walk(hs[0], s.x, s.y + 6, 110, () => false))) continue;
-      spot = nearestSpot(hs[0].x, hs[0].y);
-      if (spot) break;
+      await sleep(25);
     }
-    const hid = spot ? await hs[0].ga({ t: 'hide', spot: spot.id }) : { ok: false };
-    ok(hid.ok, '가구에 숨기', hid);
-    ok(sk.frames.filter(() => v(sk).phase === 'hiding').every((f) => f.p.every((p) => p[0] === sk.id)), '숨는 시간에 술래에게 다른 사람 위치가 전송되지 않음');
-    await until(() => v(sk).phase === 'seeking', 5000, '탐색 시작');
-    sk.frames.length = 0;
-    ok(!hs.some((h) => h !== hs[0] && v(h).me.spot === spot?.id) && v(sk).me.spot === null, '숨은 위치는 본인만 앎');
-    Object.assign(sk, { x: v(sk).me.x, y: v(sk).me.y });
-    if (spot) await walk(sk, spot.x, spot.y + 6, 118, () => v(sk).phase !== 'seeking');
-    ok(!sk.frames.some((f) => f.p.some((p) => p[0] === hs[0].id)), '숨은 사람의 위치가 술래에게 전송되지 않음');
-    ok(
-      !sk.frames.some((f) => {
-        const me = f.p.find((p) => p[0] === sk.id);
-        return f.p.some((p) => p[0] !== sk.id && me && Math.hypot(p[1] - me[1], p[2] - me[2]) > SEEK_VISION + 30);
-      }),
-      '시야 밖 참가자의 위치가 전송되지 않음',
-    );
-    if (v(sk).phase === 'seeking' && spot) {
-      const r = await sk.ga({ t: 'inspect', spot: spot.id });
-      await sleep(80);
-      ok(r.ok && v(sk).found.includes(hs[0].id), '조사하면 발견', r);
-      ok(!(await sk.ga({ t: 'inspect', spot: spot.id })).ok, '조사 대기 시간');
-    } else console.log('  (시간이 짧아 조사 단계는 건너뜀)');
-    await until(() => bs[0].room?.phase === 'result', 14_000, '숨바꼭질 종료');
-    ok(bs[0].room!.result!.title.length > 0, `결과: ${bs[0].room!.result!.title}`);
+    await sleep(150);
+    ok(big && bs[0].deltas.some((d) => d.k === 'gift' && d.e === 'sent') && bs[0].deltas.some((d) => d.k === 'gift' && d.e === 'mix'), '주문 배달 · 큰 선물 · 재료 섞기가 모두 일어남');
+    ok(bs.some((b) => b.views.some((x) => x.g === 'gift' && (x as GiftView).mine.join() !== first)), '섞인 뒤 재료가 바뀜');
+    ok(bs.every((b) => b.pass.acts.includes('g:gift')), `협력 게임 인증 (${bs[0].room?.result?.title} · ${bs[0].room?.result?.sub})`);
+    for (const b of bs) await b.lv({ op: 'leave' });
+
+    await roomOf(bs.slice(0, 2), 'four');
+    const f = () => bs[0].view as FourView;
+    const at = (s: number) => bs.find((b) => b.id === f().players.find((p) => p.stone === s)!.id)!;
+    ok(!(await at(2).ga({ t: 'drop', c: 0 })).ok, '사목: 상대 차례에는 놓을 수 없음');
+    for (let k = 0; k < 7; k++) {
+      await at((k % 2) + 1).ga({ t: 'drop', c: k % 2 });
+      await sleep(30);
+    }
+    ok(f().winner === 1 && f().line.length === 4 && f().board[5 * 7] === 1, '사목: 아래부터 쌓이고 네 개를 이으면 승리', f().board);
+    await sleep(120);
+    ok(bs[0].pass.acts.includes('g:four') && bs[1].pass.acts.includes('g:four'), '사목 인증');
+    for (const b of bs) await b.lv({ op: 'leave' });
+
+    for (const b of bs) b.views.length = 0;
+    await roomOf(bs, 'pairs');
+    const p = () => bs[0].view as PairsView;
+    const seen = new Map<number, number>();
+    const t0 = Date.now();
+    while (playing() && Date.now() - t0 < 60_000) {
+      const w = p();
+      w.cards.forEach((c, i) => c >= 0 && seen.set(i, c));
+      const b = bs.find((x) => x.id === w.turn)!;
+      if (w.phase === 'pick') {
+        const free = w.cards.map((c, i) => (c < 0 ? i : -1)).filter((i) => i >= 0);
+        const want = w.open.length ? w.cards[w.open[0]] : -1;
+        const i = free.find((x) => want >= 0 && seen.get(x) === want) ?? free.find((x) => !seen.has(x)) ?? free[0];
+        await b.ga({ t: 'flip', i });
+      }
+      await sleep(20);
+    }
+    await sleep(150);
+    const leak = bs.some((b) => b.views.some((x) => x.g === 'pairs' && (x as PairsView).cards.some((c, i) => c >= 0 && !(x as PairsView).taken[i] && !(x as PairsView).open.includes(i))));
+    ok(!leak && bs[0].views.length > 10, '짝 맞추기: 덮인 카드의 그림은 전송되지 않음');
+    ok(p().phase === 'end' && p().seats.reduce((a, s) => a + s.score, 0) === 13, `짝 맞추기 끝까지 진행 (${bs[0].room?.result?.title})`, p().seats);
+    for (const b of bs) await b.lv({ op: 'leave' });
+
+    const solo = bs[0];
+    await roomOf([solo], 'gift');
+    ok(v(solo).mine.length === 12, '혼자 하면 모든 재료를 가짐');
+    ok(!(await solo.lv({ op: 'leave' })).ok === false && !(await solo.lv({ op: 'create', game: 'hide' as GameId, title: 'x', max: 4, priv: false })).ok, '없앤 게임은 새로 열 수 없음');
     bye(bs);
   },
   async arena() {
@@ -474,23 +561,6 @@ const tests: Record<string, () => Promise<void>> = {
     await sleep(100);
     ok(jr.ok && bs[1].view?.g === 'snow', '진행 중인 힐링 게임에 합류', jr);
     bye(bs);
-  },
-  async dig() {
-    const [a, b] = await party(2);
-    await roomOf([a, b], 'dig', { dig: 'sort' });
-    const v = a.view as DigView;
-    const top = [...v.pieces].reverse().filter((p) => p.k < 10);
-    ok(!(await a.ga({ t: 'sort', id: top[0].id, bin: (top[0].k + 1) % 5 })).ok, '틀린 상자는 거부');
-    await sleep(130);
-    const [r1, r2] = await Promise.all([a.ga({ t: 'sort', id: top[0].id, bin: top[0].k }), b.ga({ t: 'sort', id: top[0].id, bin: top[0].k })]);
-    ok(r1.ok !== r2.ok, '같은 물건을 동시에 잡아도 한 명만 획득');
-    for (const p of top.slice(1, 60)) {
-      await sleep(125);
-      await a.ga({ t: 'sort', id: p.id, bin: p.k });
-      if (a.pass.acts.includes('g:dig')) break;
-    }
-    ok(a.pass.acts.includes('g:dig') && !b.pass.acts.includes('g:dig'), '작업량 달성한 사람만 인증');
-    bye([a, b]);
   },
   async liar() {
     const bs = await party(4);

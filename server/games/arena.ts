@@ -1,227 +1,65 @@
-/** 이동형 게임: 숨바꼭질 · 눈 치우기 · 타일 점령전 · 피구 · 애프터 갤러리 / 작업대: 발굴 */
+/** 이동형 게임: 눈 치우기 · 타일 점령전 · 피구 · 애프터 갤러리 */
 import {
-  buildSnowField, DODGE, dodgeCanStand, EXPO, nearestSpot, SEEK_VISION, SNOW, SPOT_REACH, TEAM_COLORS, TERRI, TERRITORY, terriBlocked, VILLA,
+  buildSnowField, DODGE, dodgeCanStand, EXPO, SNOW, TEAM_COLORS, TERRI, TERRITORY, terriBlocked,
 } from '../../shared/arena';
 import { MOVE_SPEED, TILE } from '../../shared/constants';
 import { CollisionGrid, mulberry32 } from '../../shared/grid';
 import {
-  GEMS, HEAL_GOAL,
-  type ArenaState, type DigPiece, type DigView, type DodgeView, type ExpoView, type GameAct, type GameChat, type HidePhase, type HideView, type RoomOpts, type SnowView, type TerritoryView,
+  HEAL_GOAL,
+  type DodgeView, type ExpoView, type GameAct, type PickItem, type SnowView, type TerritoryView,
 } from '../../shared/level';
 import type { ActResult, Dir } from '../../shared/protocol';
-import { ArenaEngine, Engine, fail, OK, shuffle, type GP, type Host, type Mover } from './base';
+import { ArenaEngine, fail, OK, shuffle, type GP, type Host, type Mover } from './base';
 
 const FAST = Number(process.env.GAME_FAST ?? 1) || 1;
 const name2 = (m: Map<number, GP>) => Object.fromEntries([...m].map(([id, p]) => [id, [p.nickname, p.look] as [string, number]]));
 
-// ------------------------------------------------------------------ 숨바꼭질
+// ------------------------------------------------------------------ 바닥 아이템 · 잠깐 빨라지기
 
-const HIDE_MS = 30_000 / FAST;
-const SEEK_MS = 90_000 / FAST;
-const INSPECT_MS = 1600;
-
-export class HideGame extends ArenaEngine {
-  private phase: HidePhase = 'hiding';
-  private endsAt = 0;
-  private seekers = new Set<number>();
-  private spotOf = new Map<number, number>();
-  private found: number[] = [];
-  private names: Record<number, [string, number]>;
-  private cool = new Map<number, number>();
-  private news = '';
-  private start_: number;
-  private rustleAt = 0;
-
-  constructor(host: Host, list: GP[], opts: RoomOpts) {
-    super(host, list);
-    const n = opts.seekers === 1 || opts.seekers === 2 ? Math.min(opts.seekers, list.length - 2) : list.length >= 8 ? 2 : 1;
-    const order = shuffle(list);
-    order.forEach((p, i) => {
-      if (i < n) {
-        this.seekers.add(p.id);
-        this.spawn(p.id, { x: VILLA.wait.x + i * 18, y: VILLA.wait.y });
-      } else this.spawn(p.id, VILLA.spawns[i % VILLA.spawns.length]);
-    });
-    this.names = name2(this.players);
-    this.start_ = list.length - n;
+/** 설 수 있고 다른 아이템과 떨어진 자리 */
+function itemSpot(cols: number, rows: number, ok: (x: number, y: number) => boolean, others: PickItem[]) {
+  for (let k = 0; k < 40; k++) {
+    const x = Math.floor(1 + Math.random() * (cols - 2)) * TILE + 8;
+    const y = Math.floor(1 + Math.random() * (rows - 2)) * TILE + 11;
+    if (ok(x, y) && !others.some((o) => Math.hypot(o[1] - x, o[2] - y) < 70)) return { x, y };
   }
-  override start() {
-    this.endsAt = Date.now() + HIDE_MS;
-    this.news = '30초 안에 숨을 곳을 찾으세요!';
-    this.host.views();
+  return null;
+}
+/** 시간이 정해진 효과. 끝난 뒤에도 잠깐은 빠른 이동을 봐줘서 화면이 튕기지 않음 */
+class Boost {
+  private on = new Map<number, number>();
+  private tail = new Map<number, number>();
+  give(id: number, ms: number) {
+    this.on.set(id, Math.max(this.on.get(id) ?? 0, Date.now() + ms));
   }
-  protected grid() {
-    return VILLA.grid;
+  has(id: number) {
+    return this.on.has(id);
   }
-  protected override speed(id: number) {
-    if (this.phase === 'end' || this.found.includes(id) || this.spotOf.has(id)) return 0;
-    if (this.seekers.has(id)) return this.phase === 'seeking' ? MOVE_SPEED * 1.35 : 0;
-    return MOVE_SPEED * 1.2;
+  loose(id: number) {
+    return this.on.has(id) || (this.tail.get(id) ?? 0) > Date.now();
   }
-  private hiders() {
-    return [...this.players.keys()].filter((id) => !this.seekers.has(id) && !this.found.includes(id));
+  drop(id: number) {
+    this.on.delete(id);
+    this.tail.delete(id);
   }
-  override tick(now: number) {
-    if (this.over) return;
-    if (this.phase === 'hiding' && now >= this.endsAt) {
-      this.phase = 'seeking';
-      this.endsAt = now + SEEK_MS;
-      this.news = '술래가 움직이기 시작했어요!';
-      this.host.views();
-      return;
-    }
-    if (this.phase !== 'seeking') return;
-    // 술래가 숨지 않은 사람과 부딪히면 바로 발견
-    for (const s of this.seekers) {
-      const a = this.mv.get(s);
-      if (!a) continue;
-      for (const id of this.hiders()) {
-        if (this.spotOf.has(id)) continue;
-        const b = this.mv.get(id);
-        if (b && Math.hypot(a.x - b.x, a.y - b.y) < 17) this.catch(id);
+  tick(now: number, ended: (id: number) => void) {
+    for (const [id, t] of this.on)
+      if (now >= t) {
+        this.on.delete(id);
+        this.tail.set(id, now + 600);
+        ended(id);
       }
-    }
-    // 마지막 30초: 숨은 가구에서 가끔 바스락 (가짜 소리도 하나 섞음)
-    if (this.endsAt - now < 30_000 / FAST && now - this.rustleAt > 8000 / FAST) {
-      this.rustleAt = now;
-      const real = [...new Set(this.spotOf.values())];
-      if (real.length) {
-        const pick = [real[Math.floor(Math.random() * real.length)], Math.floor(Math.random() * VILLA.spots.length)];
-        this.host.delta({ k: 'rustle', spots: shuffle(pick).map((i) => [VILLA.spots[i].x, VILLA.spots[i].y - 10] as [number, number]) });
-      }
-    }
-    if (!this.hiders().length) return this.finish(true);
-    if (now >= this.endsAt) this.finish(false);
-  }
-  private catch(id: number) {
-    if (this.found.includes(id)) return;
-    const m = this.mv.get(id)!;
-    this.found.push(id);
-    this.spotOf.delete(id);
-    this.news = `${this.names[id][0]} 님 발견! 남은 사람 ${this.hiders().length}명`;
-    this.host.delta({ k: 'caught', id, x: m.x, y: m.y });
-    this.host.views();
-  }
-  private finish(seekersWin: boolean) {
-    if (this.over) return;
-    this.phase = 'end';
-    this.over = true;
-    const left = this.hiders();
-    this.news = seekersWin ? '모두 찾았어요!' : '끝까지 숨었어요!';
-    this.host.views();
-    const win = (id: number) => (this.seekers.has(id) ? seekersWin : left.includes(id));
-    const active = (id: number) => (this.mv.get(id)?.dist ?? 0) > 60;
-    this.host.finish({
-      result: {
-        title: seekersWin ? '술래 승리' : '숨은 팀 승리',
-        sub: seekersWin ? `${this.start_}명을 모두 찾았어요` : `마지막까지 살아남은 사람: ${left.map((i) => this.names[i][0]).join(', ')}`,
-        lines: [...this.players.keys()].map((id) => ({
-          id, name: this.names[id][0], win: win(id),
-          text: this.seekers.has(id) ? '술래' : left.includes(id) ? (this.spotOf.has(id) ? `${VILLA.spots[this.spotOf.get(id)!].name}에서 생존` : '생존') : `${this.found.indexOf(id) + 1}번째로 발견`,
-        })),
-      },
-      done: [...this.players.keys()].filter(active),
-      winners: [...this.players.keys()].filter((i) => win(i) && active(i)),
-    });
-  }
-  override act(id: number, a: GameAct): ActResult {
-    const m = this.mv.get(id);
-    if (!m || this.phase === 'end') return fail('관전 중이에요.');
-    if (a.t === 'hide') {
-      if (this.seekers.has(id) || this.found.includes(id)) return fail('지금은 숨을 수 없어요.');
-      if (this.spotOf.has(id)) return fail('이미 숨어 있어요.');
-      const s = nearestSpot(m.x, m.y);
-      if (!s || s.id !== a.spot) return fail('조금 더 가까이 가주세요.');
-      if ([...this.spotOf.values()].filter((v) => v === s.id).length >= 2) return fail('여기는 꽉 찼어요!');
-      this.spotOf.set(id, s.id);
-      m.moving = false;
-      this.host.viewTo(id);
-      return OK;
-    }
-    if (a.t === 'unhide') {
-      if (!this.spotOf.delete(id)) return fail('숨어 있지 않아요.');
-      m.lastAt = Date.now();
-      this.host.viewTo(id);
-      return OK;
-    }
-    if (a.t === 'inspect') {
-      if (!this.seekers.has(id) || this.phase !== 'seeking') return fail('지금은 조사할 수 없어요.');
-      const now = Date.now();
-      if ((this.cool.get(id) ?? 0) > now) return fail('잠깐 숨 고르는 중…');
-      const s = VILLA.spots[a.spot];
-      if (!s || Math.hypot(Math.max(Math.abs(m.x - s.x) - s.w / 2, 0), Math.max(m.y - s.y, s.y - s.h - m.y, 0)) > SPOT_REACH + 8) return fail('조금 더 가까이 가주세요.');
-      this.cool.set(id, now + INSPECT_MS);
-      const hit = [...this.spotOf].filter(([, v]) => v === s.id).map(([k]) => k);
-      this.host.delta({ k: 'inspect', spot: s.id, by: id, hit });
-      this.host.delta({ k: 'cool', ms: INSPECT_MS }, [id]);
-      hit.forEach((h) => this.catch(h));
-      return OK;
-    }
-    return fail('지금은 할 수 없어요.');
-  }
-  override chatChannel(id: number): { ch: GameChat['ch']; to?: number[]; block?: string } {
-    if (this.phase === 'end') return { ch: 'room' };
-    if (this.found.includes(id)) return { ch: 'dead', to: this.found };
-    return { ch: 'room' };
-  }
-  override leave(id: number) {
-    const wasSeeker = this.seekers.delete(id);
-    this.spotOf.delete(id);
-    super.leave(id);
-    if (this.over) return;
-    if (wasSeeker && !this.seekers.size) this.finish(false);
-    else if (!this.hiders().length) this.finish(true);
-    else this.host.views();
-  }
-  /**
-   * 술래에게는 시야 안의 '숨지 않은' 사람만 보냄. 숨은 위치는 어떤 경우에도 술래·관전자에게 보내지 않음.
-   */
-  override frame(viewer: number | null) {
-    const p: ArenaState[] = [];
-    const x: number[][] = [];
-    const me = viewer !== null ? this.mv.get(viewer) : undefined;
-    const seeker = viewer !== null && this.seekers.has(viewer);
-    for (const [id, m] of this.mv) {
-      if (this.found.includes(id)) continue;
-      const self = id === viewer;
-      const hidden = this.spotOf.has(id);
-      if (self) {
-        p.push(this.st(id, hidden ? 1 : 0));
-        continue;
-      }
-      if (viewer === null || !me) {
-        if (this.seekers.has(id)) p.push(this.st(id));
-        continue;
-      }
-      if (seeker) {
-        if (this.phase === 'hiding') continue;
-        if (this.seekers.has(id)) p.push(this.st(id));
-        else if (!hidden) {
-          const d = Math.hypot(m.x - me.x, m.y - me.y);
-          if (d < SEEK_VISION) p.push(this.st(id));
-          else if (m.moving && d < 230) x.push([Math.round(m.x / 24) * 24 + Math.round(Math.random() * 20 - 10), Math.round(m.y / 24) * 24]); // 발소리 (대략적인 위치)
-        }
-      } else if (!hidden && !(this.seekers.has(id) && this.phase === 'hiding')) p.push(this.st(id));
-    }
-    return { p, x };
-  }
-  view(viewer: number | null): HideView {
-    const m = viewer !== null ? this.mv.get(viewer) : undefined;
-    const isF = viewer !== null && this.found.includes(viewer);
-    return {
-      g: 'hide', phase: this.phase, endsAt: this.endsAt,
-      me: {
-        role: !m || isF ? 'watch' : this.seekers.has(viewer!) ? 'seeker' : 'hider', spot: viewer !== null ? this.spotOf.get(viewer) ?? null : null, found: isF,
-        speed: m ? this.speed(viewer!) : 0, x: m?.x ?? VILLA.w / 2, y: m?.y ?? VILLA.h / 2,
-      },
-      seekers: [...this.seekers], left: this.hiders().length, total: this.start_, found: this.found, names: this.names, news: this.news,
-    };
   }
 }
+const PICK_R = 15;
 
 // ------------------------------------------------------------------ 눈 치우기
 
 const SHOVEL_MS = 330;
+
+/** 제설기를 타는 시간 · 눈보라 간격 */
+const PLOW_MS = 8000 / FAST;
+const STORM_MS = 45_000 / FAST;
 
 export class SnowGame extends ArenaEngine {
   private round = 1;
@@ -236,11 +74,45 @@ export class SnowGame extends ArenaEngine {
   private last = new Map<number, number>();
   private finds = new Map<number, number>();
   private clearedAt = 0;
+  private plow = new Boost();
+  private items: PickItem[] = [];
+  private itemId = 1;
+  private nextItem = Date.now() + 12_000 / FAST;
+  private storm = { at: Date.now() + STORM_MS, warned: false };
+  private parts = 0;
+  private men: [number, number][] = [];
 
   constructor(host: Host, list: GP[]) {
     super(host, list);
     list.forEach((p, i) => this.spawn(p.id, this.field.spawns[i % 12]));
     this.hideFinds();
+  }
+  protected override speed(id: number) {
+    return MOVE_SPEED * (this.plow.loose(id) ? 1.7 : 1.25);
+  }
+  protected override onMove(id: number, _from: { x: number; y: number }, m: Mover) {
+    const it = this.items.find((i) => Math.hypot(i[1] - m.x, i[2] - m.y) < PICK_R);
+    if (!it || this.clearedAt) return;
+    this.items = this.items.filter((i) => i !== it);
+    this.plow.give(id, PLOW_MS);
+    this.host.delta({ k: 'got', by: id, kind: it[3], x: it[1], y: it[2] });
+    this.host.delta({ k: 'items', l: this.items });
+    this.host.viewTo(id);
+  }
+  /** 눈보라: 치운 자리에 눈이 조금 다시 쌓임 (거의 다 치웠을 때는 불지 않음) */
+  private blizzard(now: number) {
+    if (now < this.storm.at) return;
+    const p = 1 - this.left / this.total;
+    if (!this.storm.warned) {
+      if (p < 0.2 || p > 0.8) return void (this.storm.at = now + 8000 / FAST);
+      this.storm = { at: now + 3000 / FAST, warned: true };
+      return this.host.delta({ k: 'blizzard', soon: true, c: [], done: this.total - this.left });
+    }
+    const cells = shuffle(this.depth.map((_, i) => i).filter((i) => this.depth[i] < this.field.start[i])).slice(0, 36);
+    const c = cells.map((i): [number, number] => [i, ++this.depth[i]]);
+    this.left += c.length;
+    this.storm = { at: now + STORM_MS, warned: false };
+    this.host.delta({ k: 'blizzard', soon: false, c, done: this.total - this.left });
   }
   private hideFinds() {
     const r = mulberry32(this.seed + 7);
@@ -259,9 +131,22 @@ export class SnowGame extends ArenaEngine {
   }
   override leave(id: number) {
     super.leave(id);
+    this.plow.drop(id);
     this.host.views();
   }
   override tick(now: number) {
+    this.plow.tick(now, (id) => this.host.viewTo(id));
+    if (!this.clearedAt) {
+      this.blizzard(now);
+      if (now >= this.nextItem) {
+        this.nextItem = now + 18_000 / FAST;
+        const at = this.items.length < 1 + Math.floor(this.players.size / 4) ? itemSpot(SNOW.cols, SNOW.rows, (x, y) => this.field.grid.canStand(x, y), this.items) : null;
+        if (at) {
+          this.items.push([this.itemId++, at.x, at.y, 3]);
+          this.host.delta({ k: 'items', l: this.items });
+        }
+      }
+    }
     if (this.clearedAt && now - this.clearedAt > 12_000 / FAST) {
       // 새 눈이 내려 다시 시작
       this.round++;
@@ -270,6 +155,10 @@ export class SnowGame extends ArenaEngine {
       this.depth = [...this.field.start];
       this.total = this.left = this.depth.reduce((a, b) => a + b, 0);
       this.clearedAt = 0;
+      this.items = [];
+      this.men = [];
+      this.parts = 0;
+      this.storm = { at: now + STORM_MS, warned: false };
       this.work.clear();
       this.healedIds.clear();
       this.hideFinds();
@@ -294,16 +183,29 @@ export class SnowGame extends ArenaEngine {
     for (const [i, j] of dx ? [[cx, cy], [cx, cy - 1], [cx, cy + 1]] : [[cx, cy], [cx - 1, cy], [cx + 1, cy]])
       if (i >= 0 && j >= 0 && i < SNOW.cols && j < SNOW.rows) cells.add(j * SNOW.cols + i);
     cells.add(Math.floor((m.y - 3) / TILE) * SNOW.cols + Math.floor(m.x / TILE));
+    const big = this.plow.has(id);
+    // 제설기: 앞쪽 세 줄 × 두 칸을 한 번에
+    if (big)
+      for (let f = 0; f <= 1; f++)
+        for (let k = -1; k <= 1; k++) {
+          const i = cx + dx * f + (dx ? 0 : k);
+          const j = cy + dy * f + (dx ? k : 0);
+          if (i >= 0 && j >= 0 && i < SNOW.cols && j < SNOW.rows) cells.add(j * SNOW.cols + i);
+        }
     const ch: [number, number][] = [];
     for (const c of cells) {
       if (!(this.depth[c] > 0)) continue;
-      this.depth[c]--;
-      this.left--;
+      const n = big ? Math.min(2, this.depth[c]) : 1;
+      this.depth[c] -= n;
+      this.left -= n;
       ch.push([c, this.depth[c]]);
       if (!this.depth[c] && this.finds.has(c)) {
         const what = this.finds.get(c)!;
         this.finds.delete(c);
-        this.host.delta({ k: 'find', x: (c % SNOW.cols) * TILE + 8, y: Math.floor(c / SNOW.cols) * TILE + 8, what, by: id });
+        const x = (c % SNOW.cols) * TILE + 8;
+        const y = Math.floor(c / SNOW.cols) * TILE + 8;
+        this.host.delta({ k: 'find', x, y, what, by: id });
+        this.part(x, y);
       }
     }
     if (!ch.length) return OK;
@@ -322,135 +224,23 @@ export class SnowGame extends ArenaEngine {
     }
     return OK;
   }
+  /** 찾은 물건 넷이면 눈사람 하나. 완성되면 모두 잠깐 제설기를 탐 */
+  private part(x: number, y: number) {
+    this.parts = (this.parts + 1) % 4;
+    this.host.delta({ k: 'man', x, y, parts: this.parts });
+    if (this.parts) return;
+    this.men.push([x, y + 6]);
+    for (const id of this.players.keys()) this.plow.give(id, PLOW_MS * 0.75);
+    this.host.views();
+  }
   override frame() {
-    return { p: [...this.mv.keys()].map((id) => this.st(id)) };
+    return { p: [...this.mv.keys()].map((id) => this.st(id, this.plow.has(id) ? 1 : 0)) };
   }
   view(viewer: number | null): SnowView {
     const m = viewer !== null ? this.mv.get(viewer) : undefined;
     return {
-      g: 'snow', round: this.round, me: { speed: m ? this.speed(viewer!) : 0, x: m?.x ?? this.field.w / 2, y: m?.y ?? this.field.h / 2 },
-      players: name2(this.players), depth: this.depth, seed: this.seed, done: this.total - this.left, total: this.total, work: Object.fromEntries(this.work), goal: HEAL_GOAL.snow!, clearedAt: this.clearedAt,
-    };
-  }
-}
-
-// ------------------------------------------------------------------ 발굴 작업실
-
-const DIG_W = 320;
-const DIG_H = 200;
-
-export class DigGame extends Engine {
-  private round = 1;
-  private pieces: DigPiece[] = [];
-  private total = 0;
-  private work = new Map<number, number>();
-  private healedIds = new Set<number>();
-  private gems: { by: number; k: number }[] = [];
-  private clearedAt = 0;
-  private cool = new Map<number, number>();
-
-  constructor(host: Host, list: GP[], private opts: RoomOpts) {
-    super(host, list);
-    this.fill();
-  }
-  private get mode() {
-    return this.opts.dig === 'sort' ? 'sort' : 'search';
-  }
-  private fill() {
-    const pieces: DigPiece[] = [];
-    let id = 1;
-    const put = (k: number, spread: number): DigPiece => {
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * spread;
-      return { id: id++, k, v: Math.floor(Math.random() * 3), x: Math.round(DIG_W / 2 + Math.cos(a) * r * 1.5), y: Math.round(DIG_H / 2 + Math.sin(a) * r), r: Math.round(Math.random() * 7) };
-    };
-    // 보석은 맨 아래, 잡동사니가 그 위에 쌓임 (배열 뒤쪽이 위)
-    const gemN = this.mode === 'search' ? 12 : 5;
-    for (let i = 0; i < gemN; i++) {
-      const x = Math.random();
-      const k = x < 0.3 ? 0 : x < 0.5 ? 1 : x < 0.64 ? 2 : x < 0.76 ? 3 : x < 0.87 ? 4 : x < 0.94 ? 5 : x < 0.98 ? 6 : 7;
-      pieces.push(put(10 + k, 55));
-    }
-    const n = this.mode === 'search' ? 110 : 90;
-    for (let i = 0; i < n; i++) pieces.push(put(Math.floor(Math.random() * 5), this.mode === 'search' ? 66 + (i / n) * 12 : 82));
-    this.pieces = pieces;
-    this.total = pieces.length;
-  }
-  override start() {
-    this.host.views();
-  }
-  override join(p: GP) {
-    this.players.set(p.id, p);
-    this.host.views();
-    return true;
-  }
-  override leave(id: number) {
-    super.leave(id);
-    this.host.views();
-  }
-  override tick(now: number) {
-    if (this.clearedAt && now - this.clearedAt > 10_000 / FAST) {
-      this.round++;
-      this.clearedAt = 0;
-      this.gems = [];
-      this.work.clear();
-      this.healedIds.clear();
-      this.fill();
-      this.host.views();
-    }
-  }
-  /** 위에 다른 물건이 덮여 있는지 */
-  private covered(p: DigPiece, limit: number) {
-    const i = this.pieces.indexOf(p);
-    let n = 0;
-    for (let j = i + 1; j < this.pieces.length; j++) if (Math.hypot(this.pieces[j].x - p.x, this.pieces[j].y - p.y) < 13) n++;
-    return n > limit;
-  }
-  override act(id: number, a: GameAct): ActResult {
-    if (!this.players.has(id)) return fail('관전 중이에요.');
-    if (a.t !== 'sort' && a.t !== 'gem') return fail('지금은 할 수 없어요.');
-    const now = Date.now();
-    if (now - (this.cool.get(id) ?? 0) < 120) return fail('천천히!');
-    this.cool.set(id, now);
-    const p = this.pieces.find((x) => x.id === a.id);
-    if (!p) return fail('다른 사람이 먼저 가져갔어요.');
-    if (a.t === 'gem') {
-      if (p.k < 10) return fail('보석이 아니에요.');
-      if (this.covered(p, 1)) return fail('아직 다른 물건에 덮여 있어요.');
-      this.pieces = this.pieces.filter((x) => x !== p);
-      const k = p.k - 10;
-      this.gems.push({ by: id, k });
-      this.host.delta({ k: 'gem', id: p.id, by: id, gem: k });
-      if (k >= 5) this.host.chat({ from: 0, nickname: '진행', text: `${this.players.get(id)!.nickname} 님이 ${GEMS[k]}을(를) 발견했어요!`, ch: 'sys' });
-      this.progress(id, 2);
-      return OK;
-    }
-    if (p.k >= 10) return fail('보석은 눌러서 주워주세요.');
-    if (this.covered(p, 3)) return fail('위에 쌓인 것부터 치워주세요.');
-    if (this.mode === 'sort' && a.bin !== p.k) return fail('다른 상자예요. 종류를 다시 봐주세요.');
-    this.pieces = this.pieces.filter((x) => x !== p);
-    const w = this.progress(id, 1);
-    this.host.delta({ k: 'piece', id: p.id, by: id, bin: p.k, work: w });
-    return OK;
-  }
-  private progress(id: number, n: number) {
-    const w = (this.work.get(id) ?? 0) + n;
-    this.work.set(id, w);
-    if (w >= HEAL_GOAL.dig! && !this.healedIds.has(id)) {
-      this.healedIds.add(id);
-      this.host.healed(id);
-    }
-    if (!this.pieces.length && !this.clearedAt) {
-      this.clearedAt = Date.now();
-      this.host.chat({ from: 0, nickname: '진행', text: '작업대를 모두 정리했어요! 잠시 뒤 새 상자가 도착해요.', ch: 'sys' });
-      this.host.views();
-    }
-    return w;
-  }
-  view(): DigView {
-    return {
-      g: 'dig', mode: this.mode, round: this.round, pieces: this.pieces, total: this.total, players: name2(this.players), work: Object.fromEntries(this.work), gems: this.gems,
-      goal: HEAL_GOAL.dig!, clearedAt: this.clearedAt,
+      g: 'snow', round: this.round, me: { speed: m ? MOVE_SPEED * (this.plow.has(viewer!) ? 1.7 : 1.25) : 0, x: m?.x ?? this.field.w / 2, y: m?.y ?? this.field.h / 2 },
+      players: name2(this.players), depth: this.depth, seed: this.seed, done: this.total - this.left, total: this.total, work: Object.fromEntries(this.work), goal: HEAL_GOAL.snow!, clearedAt: this.clearedAt, items: this.items, parts: this.parts, men: this.men,
     };
   }
 }
@@ -458,6 +248,7 @@ export class DigGame extends Engine {
 // ------------------------------------------------------------------ 타일 점령전
 
 const COUNT_MS = 4000 / FAST;
+const BOOTS_MS = 6000 / FAST;
 
 export class TerritoryGame extends ArenaEngine {
   private phase: 'count' | 'play' | 'end' = 'count';
@@ -467,6 +258,11 @@ export class TerritoryGame extends ArenaEngine {
   private tiles: number[] = [];
   private changed = new Map<number, number>();
   private names: Record<number, [string, number, number]> = {};
+  private items: PickItem[] = [];
+  private itemId = 1;
+  private nextItem = 0;
+  private rush = false;
+  private boots = new Boost();
 
   constructor(host: Host, list: GP[]) {
     super(host, list);
@@ -488,12 +284,44 @@ export class TerritoryGame extends ArenaEngine {
   protected grid() {
     return TERRITORY.grid;
   }
-  protected override speed() {
-    return this.phase === 'play' ? MOVE_SPEED * 1.6 : 0;
+  protected override speed(id: number) {
+    return this.phase === 'play' ? MOVE_SPEED * (this.boots.loose(id) ? 2.3 : 1.6) : 0;
   }
   private paint(id: number, x: number, y: number) {
-    const c = Math.floor((y - 3) / TILE) * TERRI.cols + Math.floor(x / TILE);
+    this.cell(Math.floor((y - 3) / TILE) * TERRI.cols + Math.floor(x / TILE), this.team.get(id)!);
+  }
+  /** 아이템을 주우면 바로 씀: 폭탄(둥글게) · 십자 물감(가로세로) · 장화(빨라짐) */
+  private use(id: number, [, x, y, kind]: PickItem) {
     const t = this.team.get(id)!;
+    const ci = Math.floor(x / TILE);
+    const cj = Math.floor((y - 3) / TILE);
+    if (kind === 2) {
+      this.boots.give(id, BOOTS_MS);
+      this.host.viewTo(id);
+    } else
+      for (let j = 0; j < TERRI.rows; j++)
+        for (let i = 0; i < TERRI.cols; i++) {
+          const [dx, dy] = [Math.abs(i - ci), Math.abs(j - cj)];
+          if (kind === 0 ? Math.hypot(dx, dy) < 3.3 : (!dx && dy <= 9) || (!dy && dx <= 9)) this.cell(j * TERRI.cols + i, t);
+        }
+    this.host.delta({ k: 'got', by: id, kind, x, y });
+  }
+  private drops(now: number) {
+    const rush = this.endsAt - now < 20_000 / FAST;
+    if (rush && !this.rush) {
+      this.rush = true;
+      this.nextItem = now;
+      this.host.delta({ k: 'items', l: this.items, rush: true });
+    }
+    if (now < this.nextItem) return;
+    this.nextItem = now + (rush ? 2000 : 6000) / FAST;
+    if (this.items.length >= (rush ? 6 : 2 + this.teams / 2)) return;
+    const at = itemSpot(TERRI.cols, TERRI.rows, (x, y) => TERRITORY.grid.canStand(x, y), this.items);
+    if (!at) return;
+    this.items.push([this.itemId, at.x, at.y, [0, 1, 2, 0, 2, 1][this.itemId++ % 6]]);
+    this.host.delta({ k: 'items', l: this.items });
+  }
+  private cell(c: number, t: number) {
     if (this.tiles[c] === undefined || this.tiles[c] === -2 || this.tiles[c] === t) return;
     this.tiles[c] = t;
     this.changed.set(c, t);
@@ -502,6 +330,11 @@ export class TerritoryGame extends ArenaEngine {
     if (this.phase !== 'play') return;
     const n = Math.max(1, Math.ceil(Math.hypot(m.x - from.x, m.y - from.y) / 8));
     for (let i = 1; i <= n; i++) this.paint(id, from.x + ((m.x - from.x) * i) / n, from.y + ((m.y - from.y) * i) / n);
+    const it = this.items.find((i) => Math.hypot(i[1] - m.x, i[2] - m.y) < PICK_R);
+    if (!it) return;
+    this.items = this.items.filter((i) => i !== it);
+    this.use(id, it);
+    this.host.delta({ k: 'items', l: this.items });
   }
   private pct() {
     const c = new Array<number>(this.teams).fill(0);
@@ -517,9 +350,14 @@ export class TerritoryGame extends ArenaEngine {
     if (this.phase === 'count' && now >= this.endsAt) {
       this.phase = 'play';
       this.endsAt = now + TERRI.ms / FAST;
+      this.nextItem = now + 5000 / FAST;
       for (const [id, m] of this.mv) this.paint(id, m.x, m.y);
       this.host.views();
       return;
+    }
+    if (this.phase === 'play') {
+      this.boots.tick(now, (id) => this.host.viewTo(id));
+      this.drops(now);
     }
     if (this.changed.size) {
       this.host.delta({ k: 'tiles', c: [...this.changed], pct: this.pct() });
@@ -550,13 +388,13 @@ export class TerritoryGame extends ArenaEngine {
     if (!this.over && this.players.size < 2) this.finish();
   }
   override frame() {
-    return { p: [...this.mv.keys()].map((id) => this.st(id, this.team.get(id))) };
+    return { p: [...this.mv.keys()].map((id) => this.st(id, this.team.get(id)! + (this.boots.has(id) ? 8 : 0))) };
   }
   view(viewer: number | null): TerritoryView {
     const m = viewer !== null ? this.mv.get(viewer) : undefined;
     return {
-      g: 'territory', phase: this.phase, endsAt: this.endsAt, teams: this.teams, players: this.names, tiles: this.tiles,
-      me: { speed: m ? this.speed() : 0, x: m?.x ?? TERRITORY.w / 2, y: m?.y ?? TERRITORY.h / 2, team: viewer !== null ? this.team.get(viewer) ?? -1 : -1 },
+      g: 'territory', phase: this.phase, endsAt: this.endsAt, teams: this.teams, players: this.names, tiles: this.tiles, items: this.items,
+      me: { speed: !m || this.phase !== 'play' ? 0 : MOVE_SPEED * (this.boots.has(viewer!) ? 2.3 : 1.6), x: m?.x ?? TERRITORY.w / 2, y: m?.y ?? TERRITORY.h / 2, team: viewer !== null ? this.team.get(viewer) ?? -1 : -1 },
     };
   }
 }
@@ -647,8 +485,9 @@ export class DodgeGame extends ArenaEngine {
           const t = this.team.get(b.by)!;
           for (const [id, m] of this.mv) {
             if (this.team.get(id) === t || this.out.has(id) || !this.players.has(id)) continue;
-            if (Math.hypot(m.x - b.x, m.y - 9 - b.y) > 10) continue;
-            if ((this.catching.get(id) ?? 0) > now) {
+            const ready = (this.catching.get(id) ?? 0) > now;
+            if (Math.hypot(m.x - b.x, m.y - 9 - b.y) > (ready ? DODGE.catchR : DODGE.hitR)) continue;
+            if (ready) {
               this.host.delta({ k: 'catch', id, by: b.by });
               if (!this.out.has(b.by)) this.knock(b.by);
               b.held = id;

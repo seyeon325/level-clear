@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { foodDef } from '../shared/foods';
 import {
-  ACTIVITY_IDS, ACTIVITY_NAME, ACTIVITY_POINT, BASE_ITEMS, COIN, DEFAULT_SCHEDULE, DEFAULT_VR, ENDING_NOTES_PER_WORK, passStatus, PRESET_QUESTIONS, PRIZE_BY_RANK,
+  ACTIVITY_IDS, ACTIVITY_NAME, ACTIVITY_POINT, BASE_ITEMS, COIN, DEFAULT_SCHEDULE, DEFAULT_VR, ENDING_NOTES_PER_WORK, GAME_IDS, passStatus, PRESET_QUESTIONS, PRIZE_BY_RANK, SCREEN_VIEWS,
   WISH_PER_PERSON,
   type ActivityId, type GameId, type AdminPass, type AdminQuestion, type AdminWish, type AdminWorkNote, type EndingWork, type ItemId, type Mode, type MyPass, type NoteKind,
   type Question, type ScheduleRow, type ScreenView, type VrGame, type VrQueueRow, type VrRecord, type VrState, type Winner, type WinnerRecord, type Wish, type Work, type WorkNote,
@@ -141,7 +141,7 @@ function fresh(): Data {
     screen: 'start',
     roomsLocked: false,
     closedGames: [],
-    fix: 1,
+    fix: 2,
     bots: true,
     preReview: false,
     schedule: DEFAULT_SCHEDULE.map((r) => ({ ...r })),
@@ -215,6 +215,13 @@ export class LevelStore {
       if (this.d.issued[0] === 1 && this.d.issued[1] === 70) this.d.issued = [1, Math.max(80, ISSUED[1])];
       if (this.d.schedule.some((x) => x.time === '18:22' || x.time === '17:10')) this.d.schedule = DEFAULT_SCHEDULE.map((x) => ({ ...x }));
       this.d.fix = 1;
+    }
+    if (this.d.fix < 2) {
+      // VR 아케이드·숨바꼭질·발굴 작업실을 뺀 구성으로. 받은 포인트와 기록은 그대로 둠
+      for (const r of this.d.schedule) r.title = r.title.replace('VR 자유 체험', '자유 체험').replace('웹 게임 · VR · ', '웹 게임 · ');
+      if (!SCREEN_VIEWS.includes(this.d.screen)) this.d.screen = 'start';
+      this.d.closedGames = this.d.closedGames.filter((g) => GAME_IDS.includes(g));
+      this.d.fix = 2;
     }
     if (!Array.isArray(this.d.works) || !this.d.works.length) this.d.works = officialWorks();
     for (const p of Object.values(this.d.passes)) {

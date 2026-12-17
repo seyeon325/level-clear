@@ -42,10 +42,10 @@ interface SavedBackup {
 /** 자유 활동 시간대별 추천 문구 */
 const TIPS: [string, string][] = [
   ['17:30', '자유 활동 시작! 위쪽 ‘바로 놀기’로 타일 점령전이나 피구부터 해보세요.'],
-  ['17:37', '숨바꼭질, 마피아, 라이어 게임을 할 차례! 게임 방에서 골라보세요.'],
-  ['17:45', '잠깐 쉬어가요. 눈 치우기, 발굴 작업실, 애프터 갤러리, 푸드코트가 열려 있어요.'],
+  ['17:37', '마피아, 라이어 게임, 보드게임을 할 차례! 게임 방에서 골라보세요.'],
+  ['17:45', '잠깐 쉬어가요. 친구와 선물 포장 공방, 눈 치우기, 애프터 갤러리, 푸드코트 어때요?'],
   ['17:53', '왼쪽 위 패스를 눌러보세요. 3포인트와 교류 활동 한 번이면 추첨에 들어가요.'],
-  ['18:00', '마지막 게임 시간이에요. 하던 판을 마무리해주세요. VR도 곧 마감해요.'],
+  ['18:00', '마지막 게임 시간이에요. 하던 판을 마무리해주세요.'],
   ['18:05', '추첨 자격을 확인합니다. 안 된 활동이 있으면 지금 운영진에게 알려주세요.'],
 ];
 
@@ -174,7 +174,7 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
           const on = (ev.target as HTMLInputElement).checked;
           void run({ op: 'closeGames', games: on ? info.closedGames.filter((x) => x !== g.id) : [...info.closedGames, g.id] }, `${g.name} 새로 시작을 ${on ? '열었어요' : '막았어요'}`);
         } }), g.name))),
-        row(b('17:48 마피아 새로 시작 막기', () => run({ op: 'closeGames', games: [...new Set([...info.closedGames, 'mafia' as const])] }, '마피아 새로 시작을 막았어요')), b('18:00 힐링 게임만 남기기', () => run({ op: 'closeGames', games: GAMES.filter((g) => !g.healing).map((g) => g.id) }, '힐링 게임만 새로 시작할 수 있어요')), b('모두 열기', () => run({ op: 'closeGames', games: [] }, '모든 게임을 열었어요'))),
+        row(b('17:48 마피아 새로 시작 막기', () => run({ op: 'closeGames', games: [...new Set([...info.closedGames, 'mafia' as const])] }, '마피아 새로 시작을 막았어요')), b('18:00 짧은 협력 게임만 남기기', () => run({ op: 'closeGames', games: GAMES.filter((g) => !g.healing && g.id !== 'gift').map((g) => g.id) }, '선물 포장과 눈 치우기만 새로 시작할 수 있어요')), b('모두 열기', () => run({ op: 'closeGames', games: [] }, '모든 게임을 열었어요'))),
         h('p', { class: 'dim' }, '체크를 끄면 새로 시작만 막혀요. 하고 있던 판은 끝까지 할 수 있어요.'),
         h('h2', {}, '시간대별 추천 (누르면 모두에게 공지돼요)'),
         ...TIPS.map(([t, msg]) => row(h('b', {}, t), h('span', { style: 'flex:1;min-width:220px' }, msg), b('보내기', () => run({ op: 'notice', text: msg }, '공지를 보냈어요')))),
@@ -221,22 +221,12 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
       const g = h('select', { class: 'field' }, ...v.games.map((x) => h('option', { value: x.id }, x.name)));
       const s = inp({ type: 'number', placeholder: '점수 (없으면 비움)', style: 'width:170px' });
       return [
-        h('h2', {}, '대기열'),
-        table(['순서', '플레이어', '게임', '상태', '점수', ''], v.queue.map((q, i) => {
-          const sc = inp({ type: 'number', placeholder: '점수', style: 'width:110px' });
-          return tr(q.status === 'play' ? 'live' : '', String(i + 1), `No.${no3(q.no)} ${q.nickname}`, name(q.game), q.status === 'play' ? '플레이 중' : `대기 (${hm(q.at)})`, sc, h('span', {}, q.status === 'wait' ? b('차례 부르기', () => run({ op: 'vrPlay', id: q.id }, '차례 알림을 보냈어요'), 'main') : null, b('체험 완료 · 인증', () => run({ op: 'vrDone', id: q.id, score: sc.value === '' ? null : Number(sc.value) }, 'VR 2포인트를 줬어요'), q.status === 'play' ? 'main' : ''), b('빼기', () => run({ op: 'vrRemove', id: q.id }))));
-        }), '기다리는 사람이 없어요.'),
-        h('h2', {}, '직접 인증'), h('p', { class: 'dim' }, '대기열 없이 체험한 사람은 번호로 바로 인증하세요. 포인트와 코인은 한 번만 들어가요.'),
+        h('p', { class: 'dim' }, '마을의 VR 아케이드와 신청은 없앴어요. 현장에서 VR을 체험한 사람이 있을 때만 여기서 인증하세요.'),
+        h('h2', {}, '직접 인증'), h('p', { class: 'dim' }, '패스 번호로 인증해요. 포인트와 코인은 한 번만 들어가요.'),
         row(n, g, s, b('인증', async () => {
           if (await run({ op: 'vrCert', no: Number(n.value), game: g.value, score: s.value === '' ? null : Number(s.value) }, '인증했어요')) ((n.value = ''), (s.value = ''));
         }, 'main')),
         h('h2', {}, '기록'), table(['시각', '플레이어', '게임', '점수', ''], [...info.vrRecords].reverse().map((r) => tr('', hm(r.at), `No.${no3(r.no)} ${r.nickname}`, name(r.game), r.score === null ? '-' : r.score.toLocaleString(), b('기록 삭제', () => ask('점수판에서 이 기록을 지울까요? 포인트는 그대로 남아요.') && run({ op: 'vrRecordDelete', id: r.id })))), '아직 기록이 없어요.'),
-        h('h2', {}, 'VR 게임 목록'),
-        ...v.games.map((x) => {
-          const nm = inp({ value: x.name, maxlength: '24', 'aria-label': '게임 이름' });
-          const ds = inp({ value: x.desc, maxlength: '60', style: 'flex:1;min-width:200px', 'aria-label': '설명' });
-          return row(nm, ds, b('저장', () => run({ op: 'vrGame', id: x.id, name: nm.value, desc: ds.value }, '저장했어요')), b(x.open ? '신청 받는 중' : '닫힘', () => run({ op: 'vrGame', id: x.id, open: !x.open }), x.open ? 'main' : ''));
-        }),
       ];
     },
     '럭키 드로우': () => {

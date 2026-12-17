@@ -180,9 +180,6 @@ export async function runPlayer(root: HTMLElement, splash: HTMLElement, forceLit
   store.on('req', (r) => showRequest(root, r, (accept) => net.socket.emit('respond', { reqId: r.reqId, accept })));
   store.on('event', (e, p) => {
     if (e.qaLive && e.qaLive.id !== p.qaLive?.id && store.asks.some((q) => q.id === e.qaLive!.id)) app.toast('지금 답변 중인 질문이 바뀌었어요.');
-    const q = e.vr.queue.find((x) => x.no === store.pass?.no);
-    const was = p.vr.queue.find((x) => x.no === store.pass?.no);
-    if (q?.status === 'play' && was?.status !== 'play') hud?.notice('VR 차례예요! 체험 부스로 와주세요.', 15000);
   });
   store.on('notice', (t) => play && app.toast(t, '', 7000));
 

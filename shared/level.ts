@@ -6,8 +6,12 @@ import type { FoodId, Grade } from './protocol';
 
 // ------------------------------------------------------------------ 게임
 
-export const GAME_IDS = ['mafia', 'hide', 'snow', 'dig', 'territory', 'liar', 'dodge', 'omok', 'rps'] as const;
+export const GAME_IDS = ['mafia', 'gift', 'snow', 'territory', 'liar', 'dodge', 'omok', 'four', 'pairs', 'rps'] as const;
 export type GameId = (typeof GAME_IDS)[number];
+/** 더는 열지 않는 게임 — 이미 받은 활동 인증이 사라지지 않도록 이름만 남김 */
+export const OLD_GAMES = { hide: '숨바꼭질', dig: '발굴 작업실' } as const;
+/** 보드게임 룸에서 여는 게임 */
+export const BOARD_GAMES: GameId[] = ['liar', 'omok', 'four', 'pairs'];
 
 export interface GameDef {
   id: GameId;
@@ -24,10 +28,10 @@ export interface GameDef {
 
 /** 게임 목록의 묶음 */
 export const GAME_GROUPS: { name: string; desc: string; games: GameId[] }[] = [
-  { name: '메인 추천', desc: '짧고 다 같이 하기 좋아요', games: ['territory', 'hide', 'dodge'] },
+  { name: '메인 추천', desc: '짧고 다 같이 하기 좋아요', games: ['territory', 'dodge'] },
+  { name: '협력 · 힐링', desc: '혼자서도, 친구와도 좋아요', games: ['gift', 'snow'] },
   { name: '소셜', desc: '이야기하면서 즐겨요', games: ['mafia', 'liar'] },
-  { name: '힐링', desc: '혼자서도, 중간에도 들어갈 수 있어요', games: ['snow', 'dig'] },
-  { name: '가벼운 보드게임', desc: '두 명이면 바로', games: ['rps', 'omok'] },
+  { name: '가벼운 보드게임', desc: '두 명이면 바로', games: ['rps', 'omok', 'four', 'pairs'] },
 ];
 export const GAMES: GameDef[] = [
   {
@@ -36,24 +40,19 @@ export const GAMES: GameDef[] = [
     how: ['밤에는 직업마다 다른 능력을 써요. 직업은 11가지, 매 판 구성이 달라져요.', '낮에는 이야기하고 투표로 의심되는 사람을 지목해요.', '마피아를 모두 찾으면 시민 승리, 마피아 편의 수가 나머지와 같아지면 마피아 승리. 광대는 처형당하면 혼자 승리!'],
   },
   {
-    id: 'hide', name: '숨바꼭질', en: 'HIDE & SEEK', min: 4, max: 12, time: '2~3분', healing: false,
-    desc: '겨울 별장의 가구 속에 진짜로 숨는 숨바꼭질',
-    how: ['30초 동안 옷장·커튼·침대 밑에 숨어요.', '술래는 90초 동안 수상한 가구를 조사해요.', '한 명이라도 끝까지 살아남으면 숨은 팀 승리.'],
+    id: 'gift', name: '선물 포장 공방', en: 'GIFT WORKSHOP', min: 1, max: 4, time: '2분', healing: false,
+    desc: '산타의 주문서대로 함께 포장하는 1~4인 협력 게임',
+    how: ['주문서에 적힌 순서대로 선물 → 포장지 → 장식을 올려요.', '재료는 사람마다 나눠 가져요. 내게 없는 재료는 친구가! 말로 알려주세요.', '틀리지 않고 이어가면 콤보 점수가 올라가요. 중간에 루돌프가 재료를 섞어요.', '산타의 큰 선물이 오면 다 같이 ‘영차!’를 눌러 리본을 당겨요.'],
   },
   {
     id: 'snow', name: '눈 치우기', en: 'SNOW CLEAR', min: 1, max: 12, time: '자유', healing: true,
     desc: '같이 삽질하며 수다 떠는 힐링 협동 게임',
-    how: ['이동하면서 삽질 버튼을 누르면 앞쪽 눈이 치워져요.', '눈 아래에 숨은 길과 물건이 나타나요.', '일정량을 치우면 코인과 활동 인증을 받아요.'],
-  },
-  {
-    id: 'dig', name: '발굴 작업실', en: 'DIAMOND IN THE ROUGH', min: 1, max: 8, time: '자유', healing: true,
-    desc: '잡동사니 더미를 정리하며 보석을 찾는 작업실',
-    how: ['보석 찾기: 잡동사니를 눌러 하나씩 치우면 아래에서 보석이 나와요.', '정리하기: 물건을 끌어서(또는 누른 뒤 상자를 눌러) 알맞은 상자에 넣어요.', '일정량을 정리하면 코인과 활동 인증을 받아요.'],
+    how: ['이동하면서 삽질 버튼을 누르면 앞쪽 눈이 치워져요.', '제설기를 주우면 잠깐 동안 넓게 밀어요. 가끔 눈보라가 불면 눈이 조금 다시 쌓여요.', '눈 속 물건을 넷 모을 때마다 눈사람이 생기고, 모두가 제설기를 타요.', '일정량을 치우면 코인과 활동 인증을 받아요.'],
   },
   {
     id: 'territory', name: '타일 점령전', en: 'TERRITORY', min: 4, max: 16, time: '90초', healing: false,
     desc: '지나간 자리가 우리 팀 땅! 90초 영역 싸움',
-    how: ['움직이기만 하면 지나간 타일이 팀 색으로 바뀌어요.', '상대 팀 타일도 다시 밟으면 우리 땅.', '90초 뒤 가장 넓은 팀이 이겨요.'],
+    how: ['움직이기만 하면 지나간 타일이 팀 색으로 바뀌어요.', '물감 폭탄은 주변을, 십자 물감은 가로세로 한 줄을 한 번에 칠해요. 장화를 신으면 빨라져요.', '마지막 20초에는 아이템이 쏟아져요.', '90초 뒤 가장 넓은 팀이 이겨요.'],
   },
   {
     id: 'liar', name: '라이어 게임', en: 'LIAR', min: 4, max: 10, time: '3~5분', healing: false,
@@ -63,12 +62,22 @@ export const GAMES: GameDef[] = [
   {
     id: 'dodge', name: '피구', en: 'DODGEBALL', min: 4, max: 12, time: '2~3분', healing: false,
     desc: '공을 줍고 던지고 피하는 팀 대항전',
-    how: ['공 가까이 가면 자동으로 주워요.', '던지기 버튼으로 바라보는 방향에 던져요. 공이 없을 때 누르면 잡기!', '맞으면 외야로. 시간이 끝났을 때 많이 남은 팀이 이겨요.'],
+    how: ['공 가까이 가면 자동으로 주워요.', '던지기 버튼으로 바라보는 방향에 던져요. 공이 없을 때는 받기!', '날아오는 공을 받으면 던진 사람이 아웃돼요. 조금 일찍 눌러도 괜찮아요.', '맞으면 외야로. 시간이 끝났을 때 많이 남은 팀이 이겨요.'],
   },
   {
     id: 'omok', name: '오목', en: 'OMOK', min: 2, max: 2, time: '3~5분', healing: false,
     desc: '둘이서 조용히 한 판',
     how: ['번갈아 돌을 놓아요. 한 수에 30초.', '먼저 다섯 개를 이으면 승리.'],
+  },
+  {
+    id: 'four', name: '트리 사목', en: 'CONNECT FOUR', min: 2, max: 2, time: '2~3분', healing: false,
+    desc: '방울을 떨어뜨려 네 개를 먼저 잇는 한 판',
+    how: ['번갈아 한 줄을 골라 방울을 떨어뜨려요. 한 수에 20초.', '가로·세로·대각선으로 네 개를 먼저 이으면 승리.'],
+  },
+  {
+    id: 'pairs', name: '카드 짝 맞추기', en: 'XMAS PAIRS', min: 2, max: 4, time: '2~4분', healing: false,
+    desc: '크리스마스 카드를 뒤집어 짝을 찾는 기억력 게임',
+    how: ['내 차례에 카드 두 장을 뒤집어요. 같은 그림이면 가져가고 한 번 더!', '다르면 잠깐 보였다가 다시 덮여요. 잘 기억해두세요.', '별 카드 한 쌍은 2점. 많이 모은 사람이 이겨요.'],
   },
   {
     id: 'rps', name: '가위바위보', en: 'ROCK PAPER SCISSORS', min: 2, max: 12, time: '1~5분', healing: false,
@@ -79,22 +88,22 @@ export const GAMES: GameDef[] = [
 export const GAME_BY_ID = Object.fromEntries(GAMES.map((g) => [g.id, g])) as Record<GameId, GameDef>;
 
 /** 힐링 게임 인증 기준 작업량 */
-export const HEAL_GOAL: Partial<Record<GameId, number>> = { snow: 60, dig: 15 };
+export const HEAL_GOAL: Partial<Record<GameId, number>> = { snow: 60 };
 
 // ------------------------------------------------------------------ 월드 장소
 
-export type PlaceAction = 'expo' | 'room' | 'food' | 'tree' | 'qa' | 'vr' | 'draw' | 'photo' | 'board' | 'info';
+export type PlaceAction = 'expo' | 'room' | 'food' | 'tree' | 'qa' | 'draw' | 'photo' | 'board' | 'info';
 
 // ------------------------------------------------------------------ 코인·활동
 
 export const COIN = { entry: 10, game: 3, win: 2, vr: 5, social: 2, heal: 3 } as const;
 
 /** 활동: 'vr' · 'msg' · 'qa' · 'g:<게임>' */
-export type ActivityId = 'vr' | 'msg' | 'qa' | `g:${GameId}`;
-export const ACTIVITY_IDS: ActivityId[] = ['vr', 'msg', 'qa', ...GAME_IDS.map((g) => `g:${g}` as ActivityId)];
+export type ActivityId = 'vr' | 'msg' | 'qa' | `g:${GameId}` | `g:${keyof typeof OLD_GAMES}`;
+export const ACTIVITY_IDS: ActivityId[] = ['vr', 'msg', 'qa', ...GAME_IDS.map((g) => `g:${g}` as ActivityId), 'g:hide', 'g:dig'];
 export const ACTIVITY_POINT = (a: ActivityId) => (a === 'vr' ? 2 : 1);
 export const ACTIVITY_NAME = (a: ActivityId): string =>
-  a === 'vr' ? 'VR 게임' : a === 'msg' ? '소원 트리 · 작품 방명록' : a === 'qa' ? '선배님 Q&A' : GAME_BY_ID[a.slice(2) as GameId].name;
+  a === 'vr' ? 'VR 게임' : a === 'msg' ? '소원 트리 · 작품 방명록' : a === 'qa' ? '선배님 Q&A' : GAME_BY_ID[a.slice(2) as GameId]?.name ?? OLD_GAMES[a.slice(2) as keyof typeof OLD_GAMES];
 export const NEED_POINTS = 3;
 
 export function passStatus(acts: Iterable<ActivityId>) {
@@ -198,10 +207,10 @@ export const MODE_NAME: Record<Mode, string> = {
 /** 새 게임을 시작할 수 있는 모드 */
 export const PLAY_MODES: Mode[] = ['entry', 'free'];
 
-export const SCREEN_VIEWS = ['start', 'world', 'rooms', 'messages', 'qa', 'vr', 'draw', 'ending', 'schedule'] as const;
+export const SCREEN_VIEWS = ['start', 'world', 'rooms', 'messages', 'qa', 'draw', 'ending', 'schedule'] as const;
 export type ScreenView = (typeof SCREEN_VIEWS)[number];
 export const SCREEN_NAME: Record<ScreenView, string> = {
-  start: '시작 화면', world: '마을 전경', rooms: '게임 방', messages: '메시지 월', qa: 'Q&A', vr: 'VR 점수판', draw: '럭키 드로우', ending: '엔딩', schedule: '시간표',
+  start: '시작 화면', world: '마을 전경', rooms: '게임 방', messages: '메시지 월', qa: 'Q&A', draw: '럭키 드로우', ending: '엔딩', schedule: '시간표',
 };
 
 export interface ScheduleRow {
@@ -209,12 +218,12 @@ export interface ScheduleRow {
   title: string;
 }
 export const DEFAULT_SCHEDULE: ScheduleRow[] = [
-  { time: '16:40', title: '입장 · 굿즈 · 푸드코트 · VR 자유 체험' },
+  { time: '16:40', title: '입장 · 굿즈 · 푸드코트 · 자유 체험' },
   { time: '17:00', title: '개회 및 학생회 활동 보고' },
   { time: '17:08', title: '졸업전시 회고 · 4학년 선배님 축하' },
   { time: '17:18', title: '선후배 Q&A' },
   { time: '17:28', title: '게임 · 플레이어 패스 안내' },
-  { time: '17:30', title: '자유 활동 — 웹 게임 · VR · 애프터 갤러리' },
+  { time: '17:30', title: '자유 활동 — 웹 게임 · 애프터 갤러리' },
   { time: '18:05', title: '활동 인증 · 경품 자격 최종 확인' },
   { time: '18:10', title: '럭키 드로우' },
   { time: '18:21', title: '졸업전시 · 소원 트리 엔딩' },
@@ -473,12 +482,8 @@ export interface RoomView {
   /** 바로 놀기 방: 사람이 모이면 자동으로 시작하는 시각 (서버 시각, 0 = 기다리는 중) */
   autoAt?: number;
 }
-export interface RoomOpts {
-  /** 숨바꼭질 술래 수 (0 = 자동) */
-  seekers?: number;
-  /** 발굴 작업실 모드 */
-  dig?: 'search' | 'sort';
-}
+/** 게임별 방 설정 (지금은 따로 고를 것이 없음) */
+export type RoomOpts = Record<string, never>;
 
 export interface GameChat {
   from: number;
@@ -609,6 +614,66 @@ export interface OmokView {
   line: number[];
 }
 
+export interface FourView {
+  g: 'four';
+  cols: number;
+  rows: number;
+  /** 0 빈칸 · 1 빨강 · 2 금색 (위에서부터) */
+  board: number[];
+  players: { id: number; nickname: string; look: number; stone: 1 | 2 }[];
+  turn: 1 | 2;
+  endsAt: number;
+  last: number;
+  winner: 0 | 1 | 2 | 3;
+  line: number[];
+}
+
+/** 짝 맞추기 카드 그림: 0~11 */
+export const STAR_CARD = 11;
+export interface PairsView {
+  g: 'pairs';
+  cols: number;
+  /** 카드 그림. -1 = 덮여 있음 (덮인 카드의 그림은 보내지 않음) */
+  cards: number[];
+  /** 가져간 사람 (0 = 아직) */
+  taken: number[];
+  open: number[];
+  seats: { id: number; nickname: string; look: number; score: number; gone: boolean }[];
+  turn: number;
+  phase: 'pick' | 'show' | 'end';
+  endsAt: number;
+}
+
+/** 선물 포장 재료: 0~3 선물 · 4~7 포장지 · 8~11 장식 */
+export const GIFT_ITEMS = ['곰인형', '로봇', '기차', '눈사람', '빨강 줄무늬', '초록 물방울', '파랑 체크', '노랑 별무늬', '리본', '종', '지팡이 사탕', '별'] as const;
+export interface GiftOrder {
+  id: number;
+  need: [number, number, number];
+  /** 몇 개까지 올렸는지 0~3 */
+  step: number;
+  until: number;
+  ms: number;
+  rush: boolean;
+}
+export interface GiftView {
+  g: 'gift';
+  phase: 'count' | 'play' | 'end';
+  endsAt: number;
+  orders: GiftOrder[];
+  /** 내가 들고 있는 재료 */
+  mine: number[];
+  team: { id: number; nickname: string; look: number; items: number[]; n: number }[];
+  score: number;
+  combo: number;
+  sent: number;
+  missed: number;
+  /** 산타의 큰 선물 */
+  big: { n: number; need: number; until: number } | null;
+  stars: number;
+  /** 별 1·2·3개 기준 점수 */
+  goals: [number, number, number];
+}
+
 export interface ArenaInfo {
   /** 내 이동 속도 (px/s), 0 = 이동 불가 */
   speed: number;
@@ -616,20 +681,8 @@ export interface ArenaInfo {
   y: number;
 }
 
-export type HidePhase = 'hiding' | 'seeking' | 'end';
-export interface HideView {
-  g: 'hide';
-  phase: HidePhase;
-  endsAt: number;
-  me: ArenaInfo & { role: 'seeker' | 'hider' | 'watch'; spot: number | null; found: boolean };
-  seekers: number[];
-  left: number;
-  total: number;
-  /** 잡힌 사람 */
-  found: number[];
-  names: Record<number, [string, number]>;
-  news: string;
-}
+/** 바닥 아이템 [번호, x, y, 종류] — 점령전: 0 물감 폭탄 · 1 십자 물감 · 2 장화 / 눈 치우기: 3 제설기 */
+export type PickItem = [id: number, x: number, y: number, kind: number];
 
 export interface TerritoryView {
   g: 'territory';
@@ -639,6 +692,8 @@ export interface TerritoryView {
   teams: number;
   players: Record<number, [nickname: string, look: number, team: number]>;
   tiles: number[];
+  /** 바닥에 놓인 아이템 */
+  items: PickItem[];
 }
 
 export interface SnowView {
@@ -653,30 +708,10 @@ export interface SnowView {
   work: Record<number, number>;
   goal: number;
   clearedAt: number;
-}
-
-export const DIG_BINS = ['금속', '돌', '나무', '유리', '부품'] as const;
-export const GEMS = ['광석', '수정', '루비', '에메랄드', '사파이어', '다이아몬드', '희귀 유물', '수뭉이 기념석'] as const;
-export interface DigPiece {
-  id: number;
-  /** 0~4 잡동사니(분류 상자 번호) · 10+ 보석 */
-  k: number;
-  v: number;
-  x: number;
-  y: number;
-  r: number;
-}
-export interface DigView {
-  g: 'dig';
-  mode: 'search' | 'sort';
-  round: number;
-  pieces: DigPiece[];
-  total: number;
-  players: Record<number, [nickname: string, look: number]>;
-  work: Record<number, number>;
-  gems: { by: number; k: number }[];
-  goal: number;
-  clearedAt: number;
+  items: PickItem[];
+  /** 눈사람 부품 (4개마다 하나 완성) */
+  parts: number;
+  men: [x: number, y: number][];
 }
 
 export interface DodgeView {
@@ -688,7 +723,7 @@ export interface DodgeView {
   alive: [number, number];
 }
 
-export type GameView = RpsView | ExpoView | MafiaView | LiarView | OmokView | HideView | TerritoryView | SnowView | DigView | DodgeView;
+export type GameView = RpsView | ExpoView | MafiaView | LiarView | OmokView | FourView | PairsView | GiftView | TerritoryView | SnowView | DodgeView;
 
 /** 아레나 빠른 상태: [id, x, y, dir, moving, flag] */
 export type ArenaState = [id: number, x: number, y: number, dir: 0 | 1 | 2 | 3, moving: 0 | 1, flag: number];
@@ -703,11 +738,11 @@ export type GameDelta =
   | { k: 'tiles'; c: [idx: number, v: number][]; pct?: number[] }
   | { k: 'snow'; c: [idx: number, d: number][]; by: number; done: number; work: number }
   | { k: 'find'; x: number; y: number; what: number; by: number }
-  | { k: 'piece'; id: number; by: number; bin: number; work: number }
-  | { k: 'gem'; id: number; by: number; gem: number }
-  | { k: 'inspect'; spot: number; by: number; hit: number[] }
-  | { k: 'caught'; id: number; x: number; y: number }
-  | { k: 'rustle'; spots: [number, number][] }
+  | { k: 'blizzard'; soon: boolean; c: [idx: number, d: number][]; done: number }
+  | { k: 'man'; x: number; y: number; parts: number }
+  | { k: 'items'; l: PickItem[]; rush?: boolean }
+  | { k: 'got'; by: number; kind: number; x: number; y: number }
+  | { k: 'gift'; e: 'put' | 'sent' | 'bad' | 'late' | 'mix' | 'big' | 'bigdone' | 'bigfail'; by?: number; order?: number; pts?: number }
   | { k: 'throw'; by: number }
   | { k: 'hit'; id: number; by: number }
   | { k: 'catch'; id: number; by: number }
@@ -723,12 +758,14 @@ export type GameAct =
   | { t: 'guess'; text: string }
   | { t: 'stone'; i: number }
   | { t: 'resign' }
-  | { t: 'hide'; spot: number }
-  | { t: 'unhide' }
-  | { t: 'inspect'; spot: number }
   | { t: 'dig' }
-  | { t: 'sort'; id: number; bin: number }
-  | { t: 'gem'; id: number }
+  /** 선물 포장: 재료 올리기 · 큰 선물 함께 당기기 */
+  | { t: 'put'; item: number }
+  | { t: 'pull' }
+  /** 사목: 줄 고르기 */
+  | { t: 'drop'; c: number }
+  /** 짝 맞추기: 카드 뒤집기 */
+  | { t: 'flip'; i: number }
   | { t: 'throw'; a: number };
 
 // ------------------------------------------------------------------ 요청 (참가자)
@@ -762,8 +799,6 @@ export type LvReq =
   | { op: 'asks' }
   | { op: 'ask'; text: string; anon: boolean }
   | { op: 'askLike'; id: number }
-  | { op: 'vrJoin'; game: string }
-  | { op: 'vrLeave' }
   | { op: 'endingList' }
   | { op: 'expoEnter' }
   | { op: 'works' }

@@ -1,8 +1,8 @@
-/** 참가자 메뉴: 패스 · 가방 · 푸드코트 · 소원 트리 · Q&A · VR · 추첨 · 안내 · 설정 */
+/** 참가자 메뉴: 패스 · 가방 · 푸드코트 · 소원 트리 · Q&A · 추첨 · 안내 · 설정 */
 import { FOODS, foodDef, gradeLabel } from '../../../shared/foods';
 import {
   ACTIVITY_NAME, ACTIVITY_POINT, ASK_MAX, BASE_ITEMS, GAMES, ITEM_INFO, NEED_POINTS, PRIZES, WISH_MAX, WISH_MIN, WISH_PER_PERSON, workImg,
-  type ActivityId, type Question, type VrQueueRow, type Wish,
+  type ActivityId, type Question, type Wish,
 } from '../../../shared/level';
 import type { FoodId } from '../../../shared/protocol';
 import { buildFood } from '../game/art/foods';
@@ -24,7 +24,8 @@ export function openPass(app: App) {
   const draw = () => {
     const p = store.pass;
     if (!p) return;
-    const acts: ActivityId[] = ['vr', 'msg', 'qa'];
+    // VR 인증은 받은 사람에게만 보여줌
+    const acts: ActivityId[] = p.acts.includes('vr') ? ['vr', 'msg', 'qa'] : ['msg', 'qa'];
     const played = p.acts.filter((a) => a.startsWith('g:'));
     fill(
       s.body,
@@ -45,7 +46,7 @@ export function openPass(app: App) {
         : p.eligible
           ? h('div', { class: 'state-box good' }, '경품 추첨 자격을 얻었어요. 추첨 때 자리에 있어 주세요!')
           : h('div', { class: 'state-box' }, `추첨에 참여하려면 ${NEED_POINTS}포인트 이상, 그리고 교류 활동(소원 트리·작품 방명록·Q&A) 한 번 이상이 필요해요. `, p.points < NEED_POINTS ? `앞으로 ${NEED_POINTS - p.points}포인트` : '', p.points < NEED_POINTS && !p.social ? ' · ' : '', !p.social ? '교류 활동 필요' : ''),
-      p.eligible ? null : h('ul', { class: 'how' }, h('li', {}, 'VR 체험형 — VR 1회 + 소원이나 방명록'), h('li', {}, '웹 게임형 — 서로 다른 웹 게임 2종 + 소원이나 방명록'), h('li', {}, '교류 중심형 — 소원이나 방명록 + Q&A + 힐링 게임')),
+      p.eligible ? null : h('ul', { class: 'how' }, h('li', {}, '게임으로 — 서로 다른 게임 2종 + 소원이나 방명록'), h('li', {}, '교류하며 — 소원이나 방명록 + Q&A + 게임 1종'), h('li', {}, '혼자라면 — 선물 포장 + 눈 치우기 + 소원이나 방명록')),
       h('h3', { class: 'sub' }, '활동 기록'),
       h(
         'ul',
@@ -310,40 +311,6 @@ export async function openQa(app: App) {
   draw();
 }
 
-// ------------------------------------------------------------------ VR
-
-export function openVr(app: App) {
-  const { store } = app;
-  const s = app.sheet('VR 아케이드', '실제 VR은 강의실 체험 부스에서 해요');
-  let tab: 'join' | 'top' = 'join';
-  const draw = () => {
-    const vr = store.ev.vr;
-    const me = store.pass?.no;
-    const name = (id: string) => vr.games.find((g) => g.id === id)?.name ?? id;
-    const my = vr.queue.find((q) => q.no === me);
-    const wait = vr.queue.filter((q) => q.status === 'wait');
-    const order = my ? wait.findIndex((q) => q.id === my.id) + 1 : 0;
-    const line = (q: VrQueueRow, i: number | null) => h('li', { class: q.no === me ? 'on' : '' }, h('span', { class: 'px' }, i === null ? '진행' : `${i}`), h('span', { class: 'grow' }, `${passNo(q.no)} ${q.nickname}`), h('span', { class: 'dim' }, name(q.game)));
-    fill(
-      s.body,
-      h('div', { class: 'tabs' }, ...(['join', 'top'] as const).map((t) => h('button', { type: 'button', class: tab === t ? 'on' : '', onclick: () => ((tab = t), draw()) }, t === 'join' ? '신청 · 대기' : '기록'))),
-      ...(tab === 'join'
-        ? [
-            my
-              ? h('div', { class: 'state-box good' }, my.status === 'play' ? `지금 ${name(my.game)} 차례예요! VR 부스로 와주세요.` : `${name(my.game)} 대기 ${order}번째예요. 차례가 가까워지면 부스 근처에 있어 주세요.`)
-              : h('div', {}, ...vr.games.map((g) => h('div', { class: 'row', style: 'padding:10px 0;border-bottom:1px solid #344053' }, h('div', { class: 'grow' }, h('strong', {}, g.name), h('div', { class: 'dim' }, g.desc)), h('button', { type: 'button', class: 'btn sm main', disabled: !g.open, onclick: async () => void ((await app.lv({ op: 'vrJoin', game: g.id })) && app.toast('신청했어요!')) }, g.open ? '신청' : '쉬는 중')))),
-            my?.status === 'wait' ? btn('신청 취소', () => void app.lv({ op: 'vrLeave' }), 'sm') : null,
-            h('h3', { class: 'sub' }, `대기 ${wait.length}명`),
-            vr.queue.length ? h('ul', { class: 'lines' }, ...vr.queue.filter((q) => q.status === 'play').map((q) => line(q, null)), ...wait.map((q, i) => line(q, i + 1))) : h('p', { class: 'empty' }, '기다리는 사람이 없어요. 바로 할 수 있어요.'),
-            h('p', { class: 'dim' }, '체험이 끝나면 담당자가 2포인트를 인증해줘요.'),
-          ]
-        : [vr.top.length ? h('ul', { class: 'lines' }, ...vr.top.map((r, i) => h('li', {}, h('span', { class: 'px' }, `${i + 1}`), h('span', { class: 'grow' }, r.nickname), h('span', { class: 'dim' }, name(r.game)), h('b', {}, `${r.score ?? '-'}`)))) : h('p', { class: 'empty' }, '아직 기록이 없어요.')]),
-    );
-  };
-  draw();
-  whileOpen(s, [store.on('event', draw)]);
-}
-
 // ------------------------------------------------------------------ 추첨 안내
 
 export function openDraw(app: App) {
@@ -392,7 +359,7 @@ export function openInfo(app: App) {
         ? [scheduleList(app.store.ev.schedule)]
         : tab === 1
           ? [
-              h('ul', { class: 'how' }, h('li', {}, 'VR 게임 2포인트'), h('li', {}, '웹 게임 1포인트 — 서로 다른 게임마다'), h('li', {}, '소원 트리 또는 작품 방명록 1포인트'), h('li', {}, '선배님 Q&A 1포인트')),
+              h('ul', { class: 'how' }, h('li', {}, '게임 1포인트 — 서로 다른 게임마다'), h('li', {}, '소원 트리 또는 작품 방명록 1포인트'), h('li', {}, '선배님 Q&A 1포인트')),
               h('div', { class: 'state-box' }, `${NEED_POINTS}포인트 이상 모으고, 교류 활동(소원 트리·작품 방명록·Q&A)에 한 번 이상 참여하면 추첨에 들어가요. 이기고 지는 건 상관없어요.`),
             ]
           : GAMES.map((g) => h('div', {}, h('strong', {}, g.name), h('span', { class: 'dim' }, `  ${g.min === g.max ? g.max : `${g.min}~${g.max}`}명 · ${g.time}`), h('ul', { class: 'how' }, ...g.how.map((x) => h('li', {}, x)))))),
@@ -430,7 +397,6 @@ export function openMenu(app: App, o: { rooms: () => void; settings: () => void;
       go('소원 트리', () => void openTree(app)),
       go('선배님 Q&A', () => void openQa(app)),
       go('졸업전시 작품', () => document.dispatchEvent(new CustomEvent('open-works'))),
-      go('VR 신청', () => openVr(app)),
       go('가방', () => openBag(app)),
       go('푸드코트', () => openFood(app)),
       go('경품 · 자격', () => openDraw(app)),

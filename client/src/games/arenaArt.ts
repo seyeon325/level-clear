@@ -1,5 +1,5 @@
-/** 아레나(미니게임) 도트 그림: 캐릭터 · 별장 가구 · 벽 · 눈밭 · 코트 */
-import { DODGE, SNOW, TEAM_COLORS, TERRI, TERRITORY, VILLA, type HideSpot } from '../../../shared/arena';
+/** 아레나(미니게임) 도트 그림: 캐릭터 · 아이템 · 눈밭 · 코트 */
+import { DODGE, SNOW, TEAM_COLORS, TERRI, TERRITORY } from '../../../shared/arena';
 import { buildCharacterSheet, FRAME_H, FRAME_W } from '../game/art/characters';
 import { snowColor, valueNoise } from '../game/art/ground';
 import { hash2, PixelCanvas } from '../game/art/pixel';
@@ -51,227 +51,36 @@ export function make(w: number, h: number, fn: (g: G, R: (x: number, y: number, 
   return c;
 }
 
-// ------------------------------------------------------------------ 별장
+// ------------------------------------------------------------------ 바닥 아이템
 
-const FLOOR: Record<string, [string, string, string]> = {
-  wood: ['#8f6a48', '#865f40', '#775336'],
-  wood2: ['#7a5740', '#714f39', '#623f2c'],
-  wood3: ['#6c5a4a', '#635142', '#544336'],
-  tile: ['#b8b3a6', '#aaa598', '#8f8a7e'],
-  stone: ['#767d87', '#6d747e', '#5b626c'],
-};
-const PAPER: Record<string, [string, string, string]> = {
-  wood: ['#5f7367', '#566a5e', '#3f5047'],
-  wood2: ['#8a4f46', '#7f473f', '#5f322c'],
-  wood3: ['#4d6079', '#45576f', '#334256'],
-  tile: ['#c9bfa6', '#beb398', '#978c73'],
-  stone: ['#8b8f96', '#80848b', '#63676e'],
-};
-
-export function bakeVilla(): HTMLCanvasElement {
-  return make(VILLA.w, VILLA.h, (_g, R) => {
-    R(0, 0, VILLA.w, VILLA.h, '#191f2b');
-    const T = 16;
-    for (const r of VILLA.rooms) {
-      const [a, b, l] = FLOOR[r.floor];
-      const x0 = r.x * T;
-      const y0 = r.y * T;
-      const w = r.w * T;
-      const h = r.h * T;
-      R(x0, y0, w, h, a);
-      if (r.floor.startsWith('wood'))
-        for (let y = 0; y < h; y += 8) {
-          R(x0, y0 + y + 7, w, 1, l);
-          for (let x = (hash2(y, r.x) * 40) | 0; x < w; x += 44) {
-            R(x0 + x, y0 + y, 1, 7, l);
-            if (hash2(x, y, 3) > 0.6) R(x0 + x + 1, y0 + y, Math.min(43, w - x - 1), 7, b);
-          }
-        }
-      else
-        for (let y = 0; y < h; y += T)
-          for (let x = 0; x < w; x += T) {
-            if (((x + y) / T) % 2) R(x0 + x, y0 + y, T, T, b);
-            R(x0 + x, y0 + y + T - 1, T, 1, l);
-            R(x0 + x + T - 1, y0 + y, 1, T, l);
-          }
-      R(x0, y0, w, 5, 'rgba(10,14,24,0.28)');
-    }
-    // 문 자리 바닥
-    for (const [x, y, w, h] of [[13, 6, 1, 2], [26, 6, 1, 2], [13, 13, 1, 2], [13, 20, 1, 2], [26, 13, 1, 2], [26, 20, 1, 2], [6, 13, 2, 2], [19, 13, 2, 2], [32, 13, 2, 2]]) {
-      R(x * T, y * T, w * T, h * T, '#6f5038');
-      for (let k = 0; k < h * T; k += 8) R(x * T, y * T + k + 7, w * T, 1, '#5c402b');
-    }
-    for (const p of VILLA.props) {
-      if (p.k.startsWith('rug')) {
-        const c = p.k === 'rug' ? ['#7d3b36', '#a5574a', '#d9a65d'] : ['#33506b', '#4d6f94', '#d9ccb6'];
-        R(p.x, p.y, p.w, p.h, c[0]);
-        R(p.x + 3, p.y + 3, p.w - 6, p.h - 6, c[2]);
-        R(p.x + 4, p.y + 4, p.w - 8, p.h - 8, c[1]);
-        for (let x = p.x + 12; x < p.x + p.w - 10; x += 14) R(x, p.y + p.h / 2 - 3, 6, 6, c[0]);
-        for (let y = p.y; y < p.y + p.h; y += 3) {
-          R(p.x - 2, y, 2, 1, c[2]);
-          R(p.x + p.w, y, 2, 1, c[2]);
-        }
-      }
-    }
-    const paperAt = (x: number, y: number) => {
-      const r = VILLA.rooms.find((q) => x >= q.x * T && x < (q.x + q.w) * T && y >= q.y * T && y < (q.y + q.h) * T);
-      return PAPER[r?.floor ?? 'wood'];
-    };
-    for (const w of VILLA.walls) {
-      const horizontal = w.w > w.h && w.h >= 32;
-      if (horizontal) {
-        R(w.x, w.y, w.w, 14, '#262c3a');
-        R(w.x, w.y + 12, w.w, 2, '#3b4457');
-        for (let x = w.x; x < w.x + w.w; x += 2) {
-          const [a, b, d] = paperAt(x, w.y + 36);
-          R(x, w.y + 14, 2, 13, (x / 2) % 6 < 3 ? a : b);
-          R(x, w.y + 27, 2, 5, d);
-          R(x, w.y + 27, 2, 1, b);
-        }
-      } else {
-        R(w.x, w.y, w.w, w.h, '#262c3a');
-        if (w.w <= 16) {
-          R(w.x, w.y, 1, w.h, '#3b4457');
-          R(w.x + w.w - 1, w.y, 1, w.h, '#1a202c');
-          if (w.x > 0 && w.x < VILLA.w - 16) {
-            R(w.x, w.y + w.h - 12, w.w, 12, '#57493c');
-            R(w.x, w.y + w.h - 12, w.w, 1, '#6f5e4d');
-          }
-        }
-      }
-    }
-    // 벽난로
-    const f = VILLA.props.find((p) => p.k === 'fireplace')!;
-    R(f.x - 4, 2, f.w + 8, 6, '#5a6068');
-    R(f.x, 6, f.w, 26, '#757c86');
-    for (let y = 0; y < 26; y += 5) for (let x = (y / 5) % 2 ? 4 : 0; x < f.w; x += 9) R(f.x + x, 6 + y + 4, 8, 1, '#5a6068');
-    R(f.x + 8, 14, f.w - 16, 18, '#1a1410');
-    R(f.x + 11, 22, f.w - 22, 10, '#c94a34');
-    R(f.x + 13, 20, 5, 12, '#f0803f');
-    R(f.x + 19, 18, 4, 14, '#ffc65a');
-    R(f.x + 15, 25, 7, 7, '#fff3b0');
-    R(f.x - 2, 10, f.w + 4, 3, '#a87b52');
-    // 창문 (밤)
-    for (const [x, y] of [[4.2, 0], [34, 0], [29.6, 0]]) {
-      R(x * T, 10, 24, 18, '#4d3f32');
-      R(x * T + 2, 12, 20, 14, '#22344f');
-      R(x * T + 11, 12, 2, 14, '#4d3f32');
-      R(x * T + 4, 15, 2, 2, '#cfe0ee');
-      R(x * T + 16, 20, 2, 2, '#cfe0ee');
-      void y;
-    }
-  });
-}
-
-/** 숨는 가구 한 점 (아래쪽 가운데가 기준) */
-export function spotArt(s: HideSpot): HTMLCanvasElement {
-  const W = s.w + 4;
-  const HH: Record<string, number> = { wardrobe: 42, curtain: 34, bed: 42, desk: 28, locker: 36, crate: 22, sofa: 28, shed: 34, shelf: 42 };
-  const H = HH[s.k];
-  const o = '#2a1f1a';
-  return make(W, H, (_g, R) => {
-    const box = (x: number, y: number, w: number, h: number, c: string, l: string, d: string) => {
-      R(x, y, w, h, o);
-      R(x + 1, y + 1, w - 2, h - 2, c);
-      R(x + 1, y + 1, w - 2, 1, l);
-      R(x + 1, y + h - 3, w - 2, 2, d);
-    };
-    switch (s.k) {
-      case 'wardrobe':
-        box(1, 0, W - 2, H - 1, '#7d5838', '#a87b52', '#573b26');
-        R(4, 5, W / 2 - 5, H - 13, '#6a482d');
-        R(W / 2 + 1, 5, W / 2 - 5, H - 13, '#6a482d');
-        R(5, 6, W / 2 - 7, 1, '#8f6743');
-        R(W / 2 + 2, 6, W / 2 - 7, 1, '#8f6743');
-        R(W / 2 - 1, 4, 1, H - 10, o);
-        R(W / 2 - 4, 19, 2, 4, '#d9a65d');
-        R(W / 2 + 2, 19, 2, 4, '#d9a65d');
-        break;
-      case 'curtain':
-        R(0, 0, W, 3, '#573b26');
-        R(0, 0, W, 1, '#a87b52');
-        for (let x = 1; x < W - 1; x += 1) R(x, 3, 1, H - 6 + (x % 6 < 3 ? 1 : 0), x % 6 === 0 ? '#742f2c' : x % 6 < 3 ? '#a5463f' : '#8d3b36');
-        R(1, 4, W - 2, 1, '#742f2c');
-        R(1, H - 6, W - 2, 1, '#d9a65d');
-        break;
-      case 'bed':
-        box(1, 0, W - 2, 12, '#7d5838', '#a87b52', '#573b26');
-        R(1, 9, W - 2, H - 13, o);
-        R(2, 10, W - 4, H - 16, '#e8e2d4');
-        R(6, 12, W - 12, 7, '#ffffff');
-        R(6, 18, W - 12, 1, '#c9c2b2');
-        R(2, 21, W - 4, H - 27, '#4d6f94');
-        R(2, 21, W - 4, 2, '#7d9fc0');
-        for (let x = 5; x < W - 5; x += 7) R(x, 26, 2, H - 34, '#41617f');
-        R(2, H - 6, W - 4, 3, '#15100d');
-        R(1, H - 5, 3, 5, '#573b26');
-        R(W - 4, H - 5, 3, 5, '#573b26');
-        break;
-      case 'desk':
-        R(1, 6, W - 2, 8, o);
-        R(2, 7, W - 4, 5, '#a87b52');
-        R(2, 7, W - 4, 1, '#c79a6c');
-        R(2, 14, W - 4, H - 16, '#120d0b');
-        R(1, 13, 4, H - 13, '#7d5838');
-        R(W - 5, 13, 4, H - 13, '#7d5838');
-        R(W / 2 - 8, 1, 10, 7, '#e8e2d4');
-        R(W / 2 - 7, 3, 7, 1, '#9c9484');
-        R(W / 2 + 6, 2, 4, 5, '#b5483f');
-        R(6, 0, 3, 7, '#d9a65d');
-        R(4, 0, 7, 3, '#f2d08e');
-        break;
-      case 'locker':
-        box(1, 0, W - 2, H - 1, '#5f7385', '#8ba0b2', '#415262');
-        R(W / 2, 2, 1, H - 6, '#415262');
-        for (const x of [4, W / 2 + 3]) for (let y = 5; y < 12; y += 3) R(x, y, 5, 1, '#33424f');
-        R(W / 2 - 3, 17, 1, 4, '#dfe8ee');
-        R(W / 2 + 2, 17, 1, 4, '#dfe8ee');
-        break;
-      case 'crate':
-        box(1, 2, W - 2, H - 3, '#a87b52', '#c79a6c', '#7d5838');
-        for (let y = 7; y < H - 4; y += 5) R(2, y, W - 4, 1, '#7d5838');
-        R(3, 3, 3, H - 6, '#8f6743');
-        R(W - 6, 3, 3, H - 6, '#8f6743');
-        R(4, 5, 1, 1, '#e8e2d4');
-        R(W - 5, 5, 1, 1, '#e8e2d4');
-        break;
-      case 'sofa':
-        box(3, 0, W - 6, 17, '#5d8064', '#7fa185', '#42604b');
-        R(W / 2 - 1, 2, 1, 12, '#42604b');
-        box(0, 8, 8, H - 10, '#527259', '#7fa185', '#3b5643');
-        box(W - 8, 8, 8, H - 10, '#527259', '#7fa185', '#3b5643');
-        box(7, 14, W - 14, H - 17, '#6f9275', '#93b298', '#42604b');
-        R(W / 2 - 1, 15, 1, H - 20, '#42604b');
-        R(3, H - 2, 3, 2, o);
-        R(W - 6, H - 2, 3, 2, o);
-        break;
-      case 'shed':
-        box(1, 0, W - 2, H - 1, '#6f767f', '#98a0aa', '#4d545d');
-        for (const y of [4, 14, 24]) {
-          R(3, y, W - 6, 8, '#262c36');
-          for (let x = 4; x < W - 7; ) {
-            const w = 4 + Math.floor(hash2(x + s.id, y) * 4);
-            const hh = 4 + Math.floor(hash2(x, y + s.id, 2) * 4);
-            if (hash2(x, y, s.id) > 0.2) R(x, y + 8 - hh, Math.min(w, W - 4 - x), hh, ['#b5483f', '#d9a65d', '#8d7660', '#4d6f94', '#d9ccb6'][Math.floor(hash2(x, y, 7 + s.id) * 5)]);
-            x += w + 1;
-          }
-        }
-        break;
-      case 'shelf':
-        box(1, 0, W - 2, H - 1, '#7d5838', '#a87b52', '#573b26');
-        for (const y of [4, 16, 28]) {
-          R(3, y, W - 6, 10, '#33231a');
-          for (let x = 4; x < W - 5; ) {
-            const w = 2 + Math.floor(hash2(x + s.id, y, 5) * 2);
-            const hh = 6 + Math.floor(hash2(x, y + s.id, 4) * 4);
-            R(x, y + 10 - hh, w, hh, ['#8a332e', '#4d6f94', '#5d8064', '#d9ccb6', '#a9763a', '#573b50'][Math.floor(hash2(x, y, 9 + s.id) * 6)]);
-            x += w + (hash2(x, y, 1) > 0.86 ? 3 : 0);
-          }
-        }
-        break;
-    }
-  });
+const ITEM_ART: { c: Record<string, string>; r: string[] }[] = [
+  // 물감 폭탄
+  { c: { k: '#2b2430', g: '#5b5068', r: '#d4505a', y: '#f2c45a', b: '#4f86c6', w: '#ffffff' }, r: ['..........yy....', '.........k.y....', '........k.......', '.....kkkkk......', '...kkgggkkkk....', '..kgwgkkkkkkk...', '..kgwkkrrkkkk...', '.kkgkkrrrkkbkk..', '.kkkkkrrkkbbkk..', '.kkkyykkkkbbkk..', '.kkyyykkkkkkkk..', '..kyykkrrkkkk...', '..kkkkkrrkkkk...', '...kkkkkkkkk....', '.....kkkkk......', '................'] },
+  // 십자 물감 (네 방향 화살표)
+  { c: { r: '#d4505a', b: '#4f86c6', y: '#f2c45a', g: '#4f9a67', w: '#ffffff' }, r: ['.......rr.......', '......rrrr......', '.....rrrrrr.....', '.......rr.......', '.......rr.......', '..b....rr....y..', '.bb....ww....yy.', 'bbbbbbwwwwyyyyyy', 'bbbbbbwwwwyyyyyy', '.bb....ww....yy.', '..b....gg....y..', '.......gg.......', '.......gg.......', '.....gggggg.....', '......gggg......', '.......gg.......'] },
+  // 장화
+  { c: { r: '#c2453f', d: '#8f2c2a', w: '#ffffff', s: '#d9e6f0', y: '#f2c45a' }, r: ['................', '...wwwwwww......', '...wssssww......', '....rrrrd.......', '....rrrrd.......', 'y...rrrrd.......', '.yy.rrrrd.......', '....rrrrrd......', 'yyy.rrrrrrrd....', '....rrrrrrrrd...', '.yy.rrrrrrrrrd..', 'y...rrrrrrrrrd..', '....ddddddddd...', '....dd....ddd...', '................', '................'] },
+  // 제설기
+  { c: { r: '#d4505a', d: '#9c3038', y: '#f2c45a', k: '#2b2f3a', w: '#e4ecf2', b: '#8fc3e0' }, r: ['................', '.....rrrrr......', '.....rbbbr......', '.....rbbbr...y..', '.....rrrrr..yy..', '.rrrrrrrrrryyy..', '.rdrdrdrrrryyyy.', '.rrrrrrrrrryyyy.', '.rrrrrrrrrryyyy.', '.ddddddddddyyyy.', '..kkk..kkk.yyyy.', '.kkwkkkkwkk.yyy.', '.kwwwkkwwwk..yy.', '.kkwkk.kwkk...y.', '..kkk...kkk.....', '................'] },
+];
+/** 바닥에 놓인 아이템 (0 물감 폭탄 · 1 십자 물감 · 2 장화 · 3 제설기) */
+export const itemArt = ITEM_ART.map(({ c, r }) => {
+  let img: HTMLCanvasElement | null = null;
+  return () => (img ??= make(18, 18, (_g, R) => {
+    const at = (x: number, y: number) => (r[y]?.[x] && r[y][x] !== '.' ? r[y][x] : '');
+    for (let y = -1; y <= 16; y++) for (let x = -1; x <= 16; x++) if (!at(x, y) && (at(x - 1, y) || at(x + 1, y) || at(x, y - 1) || at(x, y + 1))) R(x + 1, y + 1, 1, 1, '#141a24');
+    r.forEach((l, y) => [...l].forEach((ch, x) => ch !== '.' && R(x + 1, y + 1, 1, 1, c[ch])));
+  }));
+});
+/** 둥실 떠 있는 아이템 + 빛나는 바닥 */
+export function drawItem(g: G, x: number, y: number, kind: number, t: number) {
+  const b = Math.sin(t / 260 + x) * 2;
+  g.globalAlpha = 0.35 + Math.sin(t / 180 + y) * 0.12;
+  g.fillStyle = '#fff1c4';
+  g.fillRect(Math.round(x) - 9, Math.round(y) - 3, 18, 6);
+  g.fillRect(Math.round(x) - 6, Math.round(y) - 5, 12, 10);
+  g.globalAlpha = 1;
+  g.drawImage(itemArt[kind](), snap(x - 9), snap(y - 20 + b));
 }
 
 // ------------------------------------------------------------------ 눈 치우기

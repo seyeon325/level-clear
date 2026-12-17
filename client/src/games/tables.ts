@@ -1,14 +1,13 @@
-/** 앉아서 하는 게임: 마피아 · 라이어 · 가위바위보 · 오목 · 발굴 작업실 */
+/** 앉아서 하는 게임: 마피아 · 라이어 · 가위바위보 · 오목 (협력·카드 게임은 party.ts) */
 import {
-  beats, DIG_BINS, GEMS, HANDS, MAFIA_ROLE_NAME, MAFIA_ROLE_TEXT, MAFIA_SIDE, workImg,
-  type DigPiece, type DigView, type GameAct, type GameDelta, type GameView, type Hand, type LiarView, type MafiaPhase, type MafiaRole, type MafiaView, type OmokView, type RpsView,
+  beats, HANDS, MAFIA_ROLE_NAME, MAFIA_ROLE_TEXT, MAFIA_SIDE, workImg,
+  type GameAct, type GameView, type Hand, type LiarView, type MafiaPhase, type MafiaRole, type MafiaView, type OmokView, type RpsView,
 } from '../../../shared/level';
 import { sfx } from '../audio/Sound';
 import { buildFlameSheet, buildProp } from '../game/art/props';
 import type { App } from '../ui/App';
 import { CharacterPreview } from '../ui/CharacterPreview';
 import { btn, fill, h } from '../ui/dom';
-import { make } from './arenaArt';
 
 export interface GameUi {
   readonly el: HTMLElement;
@@ -16,7 +15,7 @@ export interface GameUi {
   destroy(): void;
 }
 
-abstract class TableView implements GameUi {
+export abstract class TableView implements GameUi {
   readonly el: HTMLElement;
   private prevs = new Map<string, CharacterPreview>();
   protected unsubs: (() => void)[] = [];
@@ -420,274 +419,8 @@ export class OmokUi extends TableView {
   }
 }
 
-// ------------------------------------------------------------------ 발굴 작업실
-
-const DW = 320;
-const DH = 200;
-const PIECE_COLORS = [
-  ['#8ba0b2', '#c3d1dc', '#55687a'],
-  ['#8e8a82', '#b5b1a8', '#635f58'],
-  ['#a87b52', '#c79a6c', '#6d4a2e'],
-  ['#86b5bd', '#d6eef0', '#4f7f88'],
-  ['#b9783d', '#e0a967', '#7a4a20'],
-];
-const GEM_COLORS = ['#9aa3ad', '#b9a5d8', '#d4505a', '#4fae7c', '#4a7fd0', '#d9f2f7', '#e0b050', '#f1c27a'];
-const artCache = new Map<string, HTMLCanvasElement>();
-function pieceArt(k: number, v: number) {
-  const key = `${k}:${v}`;
-  let c = artCache.get(key);
-  if (c) return c;
-  if (k >= 10) {
-    const col = GEM_COLORS[k - 10];
-    c = make(16, 16, (_g, R) => {
-      const o = '#141a24';
-      const rows = k === 16 ? ['....######....', '...#LLLLLL#...', '...#LccccL#...', '....#LccL#....', '.....#cc#.....', '....#cccc#....', '...#cccccc#...', '...########...'] : k === 17 ? ['..##......##..', '.#cc#....#cc#.', '.#cc######cc#.', '.#cLcccccccc#.', '.#cc#cccc#cc#.', '.#cccc##cccc#.', '..#cccccccc#..', '...########...'] : ['....######....', '..##LLccdd##..', '.#LLLLccdddd#.', '.##########d#.', '..#LLccccdd#..', '...#LccccD#...', '....#LccD#....', '.....####.....'];
-      rows.forEach((r, j) => [...r].forEach((ch, i) => ch !== '.' && R(1 + i, 2 + j * 1.5, 1, 2, ch === '#' ? o : ch === 'L' ? '#ffffff' : ch === 'c' ? col : shade(col))));
-    });
-  } else {
-    const [a, l, d] = PIECE_COLORS[k];
-    c = make(26, 26, (_g, R) => {
-      const o = '#1c1712';
-      const B = (x: number, y: number, w: number, hh: number) => {
-        R(x - 1, y - 1, w + 2, hh + 2, o);
-        R(x, y, w, hh, a);
-        R(x, y, w, 1, l);
-        R(x, y, 1, hh, l);
-        R(x, y + hh - 1, w, 1, d);
-      };
-      if (k === 0) {
-        if (v === 0) {
-          B(4, 10, 18, 5);
-          R(7, 11, 2, 2, d);
-          R(17, 11, 2, 2, d);
-        } else if (v === 1) {
-          B(6, 6, 14, 14);
-          R(10, 10, 6, 6, o);
-          R(11, 11, 4, 4, d);
-        } else {
-          B(11, 3, 4, 20);
-          B(8, 3, 10, 4);
-        }
-      } else if (k === 1) {
-        const w = [18, 14, 20][v];
-        const hh = [13, 15, 10][v];
-        B(13 - w / 2, 13 - hh / 2, w, hh);
-        R(13 - w / 2, 13 - hh / 2, 2, 2, o);
-        R(13 + w / 2 - 2, 13 - hh / 2, 2, 2, o);
-        R(12, 11, 5, 1, d);
-        R(9, 15, 4, 1, l);
-      } else if (k === 2) {
-        B(v === 2 ? 8 : 3, v === 2 ? 3 : 9, v === 2 ? 8 : 20, v === 2 ? 20 : 7);
-        if (v !== 2) {
-          R(5, 11, 12, 1, d);
-          R(9, 13, 11, 1, d);
-        } else {
-          R(10, 6, 1, 13, d);
-          R(13, 8, 1, 12, d);
-        }
-      } else if (k === 3) {
-        if (v === 0) {
-          B(10, 8, 7, 14);
-          B(12, 3, 3, 5);
-        } else {
-          B(6, 7, 14, 12);
-          R(17, 7, 3, 3, o);
-          R(6, 16, 3, 3, o);
-        }
-        R(11, 10, 2, 6, '#ffffff');
-      } else {
-        B(7, 7, 12, 12);
-        for (const [x, y] of [[11, 3], [11, 20], [3, 11], [20, 11]]) B(x, y, 3, 3);
-        R(11, 11, 4, 4, o);
-      }
-    });
-  }
-  artCache.set(key, c);
-  return c;
-}
-function shade(c: string) {
-  const n = parseInt(c.slice(1), 16);
-  return `rgb(${[16, 8, 0].map((s) => Math.round(((n >> s) & 255) * 0.68)).join(',')})`;
-}
-
-export class DigUi extends TableView {
-  private v: DigView | null = null;
-  private cv = h('canvas', { class: 'dig-table', width: DW * 2, height: DH * 2, 'aria-label': '작업대' });
-  private bins = h('div', { class: 'dig-bins' });
-  private stat = h('div', { class: 'g-stat' });
-  private gems = h('div', { class: 'dig-gems' });
-  private tip = h('p', { class: 'dim' });
-  private drag: { p: DigPiece; dx: number; dy: number; ox: number; oy: number; moved: boolean } | null = null;
-  private sel: number | null = null;
-  private raf = 0;
-
-  constructor(app: App) {
-    super(app, 'dig');
-    this.el.append(this.stat, this.cv, this.tip, this.bins, this.gems);
-    this.cv.addEventListener('pointerdown', this.down);
-    this.cv.addEventListener('pointermove', this.move);
-    this.cv.addEventListener('pointerup', this.up);
-    this.cv.addEventListener('pointercancel', this.up);
-    this.unsubs.push(app.store.on('delta', (d) => this.delta(d)), () => cancelAnimationFrame(this.raf));
-    const loop = () => {
-      this.raf = requestAnimationFrame(loop);
-      this.draw();
-    };
-    this.raf = requestAnimationFrame(loop);
-  }
-  private at(e: PointerEvent) {
-    const r = this.cv.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * DW, y: ((e.clientY - r.top) / r.height) * DH };
-  }
-  private down = (e: PointerEvent) => {
-    const v = this.v;
-    if (!v || !v.players[this.me ?? -1]) return;
-    const q = this.at(e);
-    for (let i = v.pieces.length - 1; i >= 0; i--) {
-      const p = v.pieces[i];
-      if (Math.hypot(p.x - q.x, p.y - q.y) > 12) continue;
-      if (p.k >= 10) return void this.ga({ t: 'gem', id: p.id });
-      this.cv.setPointerCapture(e.pointerId);
-      this.drag = { p, dx: p.x - q.x, dy: p.y - q.y, ox: p.x, oy: p.y, moved: false };
-      this.sel = p.id;
-      sfx('dig.pick');
-      this.hint();
-      return;
-    }
-    this.sel = null;
-    this.hint();
-  };
-  private move = (e: PointerEvent) => {
-    const d = this.drag;
-    if (!d) return;
-    const q = this.at(e);
-    d.p.x = q.x + d.dx;
-    d.p.y = q.y + d.dy;
-    if (Math.hypot(d.p.x - d.ox, d.p.y - d.oy) > 5) d.moved = true;
-    const b = this.binAt(e);
-    [...this.bins.children].forEach((c, i) => c.classList.toggle('hot', i === b));
-  };
-  private binAt(e: PointerEvent) {
-    return [...this.bins.children].findIndex((c) => {
-      const r = c.getBoundingClientRect();
-      return e.clientX >= r.left - 4 && e.clientX <= r.right + 4 && e.clientY >= r.top - 10 && e.clientY <= r.bottom + 10;
-    });
-  }
-  private up = (e: PointerEvent) => {
-    const d = this.drag;
-    if (!d) return;
-    this.drag = null;
-    [...this.bins.children].forEach((c) => c.classList.remove('hot'));
-    const b = this.binAt(e);
-    const back = () => {
-      d.p.x = d.ox;
-      d.p.y = d.oy;
-    };
-    if (d.moved && b >= 0) void this.put(d.p, b, back);
-    else if (d.moved && this.v?.mode === 'search' && Math.hypot(d.p.x - d.ox, d.p.y - d.oy) > 46) void this.put(d.p, d.p.k, back);
-    else back();
-  };
-  private async put(p: DigPiece, bin: number, back: () => void) {
-    if (!(await this.ga({ t: 'sort', id: p.id, bin }))) back();
-    else if (this.sel === p.id) this.sel = null;
-    this.hint();
-  }
-  private hint() {
-    const v = this.v;
-    if (!v) return;
-    this.tip.textContent = v.clearedAt ? '모두 정리했어요! 새 상자가 오는 중…' : this.sel !== null ? '상자를 눌러도 담을 수 있어요.' : v.mode === 'search' ? '잡동사니를 옆으로 치우고 밑에 숨은 보석을 눌러 주우세요.' : '같은 종류의 상자로 끌어다 담아주세요.';
-  }
-  view(g: GameView) {
-    const v = g as DigView;
-    this.v = v;
-    this.drag = null;
-    if (this.sel !== null && !v.pieces.some((p) => p.id === this.sel)) this.sel = null;
-    if (!this.bins.children.length)
-      DIG_BINS.forEach((n, i) =>
-        this.bins.append(
-          h('button', { type: 'button', onclick: () => {
-            const p = this.v?.pieces.find((x) => x.id === this.sel);
-            if (p) void this.put(p, i, () => {});
-            else this.app.toast('먼저 물건을 눌러 고르세요.');
-          } }, pieceArt(i, 0), h('span', {}, n)),
-        ),
-      );
-    this.stats();
-    this.hint();
-  }
-  private stats() {
-    const v = this.v!;
-    const my = v.work[this.me ?? -1] ?? 0;
-    const done = v.total - v.pieces.length;
-    fill(this.stat, h('b', {}, my >= v.goal ? '활동 인증 완료' : `인증까지 ${v.goal - my}`), h('div', { class: 'g-bar' }, h('i', { style: `width:${(done / v.total) * 100}%` })), h('span', {}, `남은 물건 ${v.pieces.length}`));
-    const c = new Map<number, number>();
-    for (const x of v.gems) c.set(x.k, (c.get(x.k) ?? 0) + 1);
-    fill(this.gems, ...[...c].sort((a, b) => b[0] - a[0]).map(([k, n]) => h('span', {}, copy(pieceArt(10 + k, 0)), `${GEMS[k]} ${n}`)));
-  }
-  private delta(d: GameDelta) {
-    const v = this.v;
-    if (!v || (d.k !== 'piece' && d.k !== 'gem')) return;
-    v.pieces = v.pieces.filter((p) => p.id !== d.id);
-    if (this.drag?.p.id === d.id) this.drag = null;
-    if (d.k === 'piece') v.work[d.by] = d.work;
-    else {
-      v.gems.push({ by: d.by, k: d.gem });
-      v.work[d.by] = (v.work[d.by] ?? 0) + 2;
-      const n = v.players[d.by]?.[0];
-      this.app.toast(d.by === this.me ? `${GEMS[d.gem]}을(를) 찾았어요!` : `${n} 님이 ${GEMS[d.gem]} 발견!`);
-    }
-    this.stats();
-  }
-  private draw() {
-    const v = this.v;
-    if (!v) return;
-    const g = this.cv.getContext('2d')!;
-    g.setTransform(2, 0, 0, 2, 0, 0);
-    g.imageSmoothingEnabled = false;
-    g.drawImage(table(), 0, 0);
-    for (const p of v.pieces) {
-      if (this.drag?.p === p) continue;
-      this.piece(g, p, p.id === this.sel);
-    }
-    if (this.drag) this.piece(g, this.drag.p, true);
-  }
-  private piece(g: CanvasRenderingContext2D, p: DigPiece, sel: boolean) {
-    const a = pieceArt(p.k, p.v);
-    g.save();
-    g.translate(Math.round(p.x), Math.round(p.y) - (sel ? 3 : 0));
-    g.globalAlpha = 0.3;
-    g.fillStyle = '#1c120a';
-    g.fillRect(-9, 6 + (sel ? 4 : 0), 18, 4);
-    g.globalAlpha = 1;
-    g.rotate(((p.r % 4) * Math.PI) / 2);
-    g.drawImage(a, -a.width / 2, -a.height / 2);
-    g.restore();
-    if (p.k >= 10 && Math.floor(performance.now() / 260 + p.id) % 9 === 0) {
-      g.fillStyle = '#fff';
-      g.fillRect(p.x - 1, p.y - 8, 1, 5);
-      g.fillRect(p.x - 3, p.y - 6, 5, 1);
-    }
-  }
-}
-function copy(c: HTMLCanvasElement) {
+export function copy(c: HTMLCanvasElement) {
   const o = h('canvas', { width: c.width, height: c.height });
   o.getContext('2d')!.drawImage(c, 0, 0);
   return o;
-}
-let tableImg: HTMLCanvasElement | null = null;
-function table() {
-  return (tableImg ??= make(DW, DH, (g, R) => {
-    R(0, 0, DW, DH, '#573b26');
-    R(4, 4, DW - 8, DH - 8, '#7d5838');
-    for (let y = 4; y < DH - 4; y += 24) {
-      R(4, y, DW - 8, 1, '#5f422a');
-      for (let x = 10; x < DW - 20; x += 37) R(x + ((y * 7) % 23), y + 8 + (x % 9), 18, 1, '#73502f');
-    }
-    R(4, 4, DW - 8, 2, '#a87b52');
-    const gr = g.createRadialGradient(DW / 2, DH / 2, 10, DW / 2, DH / 2, 170);
-    gr.addColorStop(0, 'rgba(255,214,140,0.22)');
-    gr.addColorStop(1, 'rgba(20,14,10,0.35)');
-    g.fillStyle = gr;
-    g.fillRect(0, 0, DW, DH);
-  }));
 }
