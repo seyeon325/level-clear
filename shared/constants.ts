@@ -1,9 +1,9 @@
 /** 클라이언트·서버 공용 상수. 값을 바꾸면 양쪽에 동시에 반영됩니다. */
 export const TILE = 16;
-export const MAP_COLS = 60;
-export const MAP_ROWS = 34;
-export const WORLD_W = MAP_COLS * TILE; // 960px
-export const WORLD_H = MAP_ROWS * TILE; // 544px
+export const MAP_COLS = 72;
+export const MAP_ROWS = 46;
+export const WORLD_W = MAP_COLS * TILE; // 1152px
+export const WORLD_H = MAP_ROWS * TILE; // 736px
 
 /** 서버가 위치를 브로드캐스트하는 주기 */
 export const TICK_HZ = 15;
@@ -13,7 +13,7 @@ export const SEND_HZ = 15;
 export const INTERP_DELAY_MS = 140;
 
 /** 캐릭터 이동 속도 (px/s) */
-export const MOVE_SPEED = 76;
+export const MOVE_SPEED = 92;
 /** 발 충돌 박스 (캐릭터 좌표 = 발 중앙 아래) */
 export const FOOT_W = 10;
 export const FOOT_H = 6;
@@ -25,8 +25,6 @@ export const NICK_MAX = 10;
 
 /** 캐릭터 종류 수 */
 export const LOOK_COUNT = 12;
-/** (이전 버전 호환용) 옷 색상 번호 범위 — 현재 UI 에서는 사용하지 않음 */
-export const COLOR_COUNT = 8;
 
 /** 온천 안에서의 이동 속도 배율 */
 export const BATH_SPEED = 0.5;
@@ -44,9 +42,5 @@ export const CHAT_MAX = 80;
 export const GRADE_TEXT_MAX = 6;
 /** 모닥불 대화 반경 (px) */
 export const CAMPFIRE_R = 72;
-/** 좌석·놀이기구에 앉을 수 있는 거리 (px) */
+/** 좌석에 앉을 수 있는 거리 (px) */
 export const SEAT_RANGE = 30;
-/** 미끄럼틀 타는 시간 (계단 오르기 + 대기 + 미끄러지기 + 착지) */
-export const SLIDE_MS = 2650;
-/** 그네를 이만큼 밀면 '퐁!' */
-export const SWING_LAUNCH = 5;

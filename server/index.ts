@@ -1,62 +1,52 @@
 /**
- * 짝선짝후 아지트 — 실시간 서버
- *  - HTTP: 빌드된 클라이언트 정적 파일, /api/info, 운영자 로그인·CSV 내보내기
- *  - WebSocket(Socket.IO): 입장·재접속·이동·음식·온천·좌석·놀이기구·채팅·게시판·운영자 기능
+ * LEVEL CLEAR! — 실시간 서버
+ *  - HTTP: 빌드된 클라이언트, /api/info, 운영자 로그인·내보내기·백업/복원·작품 이미지 등록
+ *  - WebSocket(Socket.IO): 입장·재접속·이동·음식·좌석·채팅, 게임 방, 메시지·Q&A·VR·추첨·엔딩
+ *
+ * 채널: 'all' = 접속한 모두 / plaza.channel = 마을에 있는 사람(게임 중이면 빠짐) / 개인 소켓
  */
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server, type Socket } from 'socket.io';
-import { CHAT_MAX, COMMENT_MAX, NOTE_MAX } from '../shared/constants';
-import type {
-  ChatChannel,
-  ClientToServerEvents,
-  DisplaySettings,
-  JoinResult,
-  PlayerInfo,
-  ServerToClientEvents,
-} from '../shared/protocol';
-import { EGG_BY_ID, EGG_IDS, EXPLORE_ZONES, type EggId } from '../shared/events';
-import { WORLD, zoneAt } from '../shared/map';
-import { TEAMS } from '../shared/social';
-import { BoardStore, type Author } from './BoardStore';
-import { EggStore } from './EggStore';
-import { EventStage } from './EventStage';
-import { RaidGame } from './Raid';
-import { HideSeek } from './HideSeek';
-import { PrizeStore } from './PrizeStore';
-import { PlazaRoom, type StatKey } from './rooms/PlazaRoom';
+import { CHAT_MAX, NICK_MAX } from '../shared/constants';
+import { foodDef } from '../shared/foods';
+import {
+  ACTIVITY_IDS, ASK_MAX, COIN, ENDING_OFF, GAME_BY_ID, GAME_IDS, ITEM_INFO, MODE_NAME, MODES, NOTE_KIND, PLAY_MODES, PRIZE_BY_RANK, SCREEN_VIEWS, WISH_MAX, WISH_MIN, WORK_NOTE_MAX,
+  type AdmReq, type EndingPhase, type EventState, type GameId, type ItemId, type LvReq, type LvRes, type Mode, ENDING_ORDER,
+} from '../shared/level';
+import { gatherSpot } from '../shared/map';
+import { FOOD_IDS, type AdmRes, type ChatChannel, type ClientToServerEvents, type FoodId, type JoinOk, type PlayerInfo, type ServerToClientEvents } from '../shared/protocol';
+import { LevelStore } from './LevelStore';
+import { PlazaRoom } from './rooms/PlazaRoom';
+import { RoomManager } from './Rooms';
 import { SessionStore, type Session } from './sessions';
-import { SettingsStore } from './SettingsStore';
-import { parseAct, parseMove, sanitizeNote, sanitizeProfile, sanitizeText } from './validation';
+import { Show } from './Show';
+import { parseAct, parseMove, sanitizeNickname, sanitizeNote, sanitizeProfile, sanitizeText } from './validation';
 
 const PORT = Number(process.env.PORT ?? 3000);
-const PUBLIC_URL = (process.env.PUBLIC_URL ?? '').trim().replace(/\/$/, '');
-const MAX_PLAYERS = Number(process.env.MAX_PLAYERS ?? 60);
-const GRACE_MS = Number(process.env.RECONNECT_GRACE_SEC ?? 45) * 1000;
+const PUBLIC_URL = (process.env.PUBLIC_URL ?? process.env.RENDER_EXTERNAL_URL ?? '').trim().replace(/\/$/, '');
+const MAX_PLAYERS = Number(process.env.MAX_PLAYERS ?? 90);
+const GRACE_MS = Number(process.env.RECONNECT_GRACE_SEC ?? 90) * 1000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const DATA_DIR = path.resolve(process.cwd(), process.env.DATA_DIR ?? 'data');
-const BOARD_FILE = process.env.BOARD_FILE ?? path.join(DATA_DIR, 'board.json');
-const NOTE_COOLDOWN_MS = 8000;
-const COMMENT_COOLDOWN_MS = 3000;
-const ADMIN_TTL_MS = 12 * 60 * 60 * 1000;
+const ADMIN_TTL_MS = 14 * 60 * 60 * 1000;
+const ALL = 'all';
 
-// 운영자 비밀번호 — 코드·저장소에는 절대 적지 않고 호스팅 환경변수로만 받음 (문자열 그대로: 앞자리 0 유지)
-//  1) ADMIN_PASSWORD_HASH = scrypt$<salt>$<hash>  (권장: npm run hashpw 로 만든 값)
-//  2) ADMIN_PASSWORD      = 비밀번호 문자열       (서버가 켜질 때 해시로 바꿔 두고, 비교는 해시로만)
-//  3) 둘 다 없으면 서버가 켜질 때마다 임시 비밀번호를 만들어 서버 로그에만 표시 (개발용)
+// 운영자 비밀번호 — 코드·저장소에는 절대 적지 않고 호스팅 환경변수로만 받음
+//  1) ADMIN_PASSWORD_HASH = scrypt$<salt>$<hash>  (npm run hashpw)
+//  2) ADMIN_PASSWORD      = 비밀번호 문자열 (켜질 때 해시로 바꿔 비교)
+//  3) 둘 다 없으면 켜질 때마다 임시 비밀번호를 만들어 서버 로그에만 표시
 const ENV_HASH = String(process.env.ADMIN_PASSWORD_HASH ?? '').trim();
 const ENV_PW = String(process.env.ADMIN_PASSWORD ?? '').trim();
 const TEMP_PW = parseAdminHash(ENV_HASH) || ENV_PW ? '' : randomBytes(4).toString('hex');
-const ADMIN_SOURCE: 'hash' | 'env' | 'temp' = parseAdminHash(ENV_HASH) ? 'hash' : ENV_PW ? 'env' : 'temp';
 const ADMIN_KEY = (() => {
   const parsed = parseAdminHash(ENV_HASH);
   if (parsed) return parsed;
-  if (ENV_HASH) console.warn('[운영자] ADMIN_PASSWORD_HASH 형식이 올바르지 않아요. (scrypt$솔트$해시) — ADMIN_PASSWORD 를 대신 사용합니다.');
   const salt = randomBytes(16);
   return { salt, hash: scryptSync(ENV_PW || TEMP_PW, salt, 32) };
 })();
@@ -64,20 +54,19 @@ function parseAdminHash(v: string): { salt: Buffer; hash: Buffer } | null {
   const m = /^scrypt\$([0-9a-f]{16,})\$([0-9a-f]{64})$/i.exec(v);
   return m ? { salt: Buffer.from(m[1], 'hex'), hash: Buffer.from(m[2], 'hex') } : null;
 }
+function passwordOk(input: string) {
+  if (!input || input.length > 128) return false;
+  return timingSafeEqual(scryptSync(input.trim(), ADMIN_KEY.salt, ADMIN_KEY.hash.length), ADMIN_KEY.hash);
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIR = path.resolve(__dirname, '../dist/client');
-
+const UPLOAD_DIR = path.join(DATA_DIR, 'expo');
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const startedAt = Date.now();
 
-// ------------------------------------------------------------------ 저장소
-
-const board = new BoardStore(BOARD_FILE);
-const settings = new SettingsStore(path.join(DATA_DIR, 'settings.json'));
-const prizes = new PrizeStore(path.join(DATA_DIR, 'prizes.json'));
-const eggs = new EggStore(path.join(DATA_DIR, 'eggs.json'));
-const adminTokens = new Map<string, number>(); // token → 만료 시각
-
+const store = new LevelStore(path.join(DATA_DIR, 'level.json'));
+const adminTokens = new Map<string, number>();
 function adminTokenValid(token: unknown): boolean {
   if (typeof token !== 'string') return false;
   const exp = adminTokens.get(token);
@@ -89,72 +78,39 @@ function adminTokenValid(token: unknown): boolean {
   return true;
 }
 
-/** 로그아웃: 그 토큰으로 얻은 운영자 권한을 바로 회수 (아바타의 운영자 표시도 해제) */
-function revokeAdmin(token: string) {
-  if (!token) return;
-  for (const s of io.sockets.sockets.values()) {
-    const d = s.data as SocketData;
-    if (d.adminToken === token) {
-      d.admin = false;
-      d.adminToken = undefined;
-    }
-  }
-  for (const s of sessions.all()) {
-    if (s.adminToken !== token) continue;
-    s.admin = false;
-    s.adminToken = undefined;
-    if (plaza.get(s.playerId)?.host && !(hs.active && hs.hostId === s.playerId)) plaza.patch(s.playerId, { host: false });
-  }
-}
-
-/** 서버에서만 비교: 입력을 같은 솔트로 scrypt 해시한 뒤 시간 일정 비교 */
-function passwordOk(input: string) {
-  if (typeof input !== 'string' || !input || input.length > 128) return false;
-  const a = scryptSync(input.trim(), ADMIN_KEY.salt, ADMIN_KEY.hash.length);
-  return timingSafeEqual(a, ADMIN_KEY.hash);
-}
-
 // ------------------------------------------------------------------ HTTP
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '8kb' }));
 
 function lanUrls(port: number) {
   const urls: string[] = [];
-  for (const list of Object.values(networkInterfaces())) {
-    for (const ni of list ?? []) {
-      if (ni.family === 'IPv4' && !ni.internal) urls.push(`http://${ni.address}:${port}`);
-    }
-  }
+  for (const list of Object.values(networkInterfaces()))
+    for (const ni of list ?? []) if (ni.family === 'IPv4' && !ni.internal) urls.push(`http://${ni.address}:${port}`);
   return urls;
 }
 
-app.get('/healthz', (_req, res) => res.json({ ok: true }));
-app.get('/api/info', (_req, res) => {
-  res.json({
-    publicUrl: PUBLIC_URL || null,
-    lanUrls: lanUrls(IS_PROD ? PORT : 5173),
-    players: plaza.onlineCount,
-    teamNames: settings.data.teamNames,
-  });
+app.get('/healthz', (_req, res) => res.json({ ok: true, players: plaza.onlineCount, up: Math.round((Date.now() - startedAt) / 1000) }));
+app.get('/api/info', (_req, res) => res.json({ publicUrl: PUBLIC_URL || null, lanUrls: lanUrls(IS_PROD ? PORT : 5173), players: plaza.onlineCount, issued: store.d.issued }));
+// 행사 뒤에도 롤링페이퍼·방명록을 볼 수 있는 공개 데이터 (숨긴 글·실명 제외)
+app.get('/api/memory', (_req, res) => {
+  res.json({ wishes: store.wishes(), works: store.works().map((w) => ({ id: w.id, title: w.title, designers: w.designers, image: w.images[0], notes: store.notesOf(w.id, null).notes })) });
 });
 
-// 운영자 로그인 시도 제한: 같은 기기(IP) 1분 8번 · 서버 전체 실패 1분 40번
+// 로그인 시도 제한: 같은 IP 1분 10번 · 서버 전체 실패 1분 60번 (행사장은 모두 같은 IP 일 수 있음)
 const loginTries = new Map<string, number[]>();
 let globalFails: number[] = [];
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', express.json({ limit: '4kb' }), (req, res) => {
   const ip = req.ip ?? 'x';
   const now = Date.now();
   const tries = (loginTries.get(ip) ?? []).filter((t) => now - t < 60_000);
   globalFails = globalFails.filter((t) => now - t < 60_000);
-  if (tries.length >= 8 || globalFails.length >= 40) return res.status(429).json({ ok: false, reason: '로그인 시도가 너무 많아요. 1분 뒤에 다시 시도해주세요.' });
-  tries.push(now);
-  loginTries.set(ip, tries);
-  // 숫자로 바꾸지 않고 문자열 그대로 비교 (앞자리 0 유지)
+  if (tries.length >= 10 || globalFails.length >= 60) return res.status(429).json({ ok: false, reason: '로그인 시도가 너무 많아요. 1분 뒤에 다시 시도해주세요.' });
   const pw = typeof req.body?.password === 'string' ? req.body.password : '';
-  if (!pw || !passwordOk(pw)) {
+  if (!passwordOk(pw)) {
+    tries.push(now);
+    loginTries.set(ip, tries);
     globalFails.push(now);
     return res.status(401).json({ ok: false, reason: '비밀번호가 맞지 않아요.' });
   }
@@ -165,59 +121,62 @@ app.post('/api/admin/login', (req, res) => {
   res.json({ ok: true, token, expiresAt: now + ADMIN_TTL_MS });
 });
 
-app.post('/api/admin/logout', (req, res) => {
-  const t = String(req.get('authorization') ?? '').replace(/^Bearer /, '');
+const bearer = (req: express.Request) => String(req.get('authorization') ?? '').replace(/^Bearer /, '');
+const needAdmin: express.RequestHandler = (req, res, next) => {
+  if (!adminTokenValid(bearer(req))) return void res.status(401).json({ ok: false, reason: '운영자 로그인이 필요해요.' });
+  next();
+};
+app.post('/api/admin/logout', needAdmin, (req, res) => {
+  const t = bearer(req);
   adminTokens.delete(t);
-  revokeAdmin(t);
+  for (const s of io.sockets.sockets.values()) if ((s.data as SocketData).adminToken === t) s.disconnect(true);
   res.json({ ok: true });
 });
-
-app.get('/api/admin/export.csv', (req, res) => {
-  const t = String(req.get('authorization') ?? '').replace(/^Bearer /, '');
-  if (!adminTokenValid(t)) return res.status(401).send('운영자 로그인이 필요해요.');
-  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+const stamp = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 16).replace(/[-:T]/g, '');
+app.get('/api/admin/csv/:kind', needAdmin, (req, res) => {
+  const body = store.csv(String(req.params.kind));
+  if (body === null) return void res.status(404).json({ ok: false });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="jjak-azit-board-${stamp}.csv"`);
-  res.send(board.toCSV());
+  res.setHeader('Content-Disposition', `attachment; filename="levelclear-${String(req.params.kind)}-${stamp()}.csv"`);
+  res.send(body);
 });
-
-// 이스터에그 기록 · 상품 당첨 기록 내보내기 (운영자만)
-for (const [route, name, csv] of [
-  ['/api/admin/eggs.csv', 'eggs', () => eggs.toCSV()],
-  ['/api/admin/prizes.csv', 'prizes', () => prizes.toCSV()],
-  ['/api/admin/raid.csv', 'raid', () => raid.toCSV()],
-] as const) {
-  app.get(route, (req, res) => {
-    const t = String(req.get('authorization') ?? '').replace(/^Bearer /, '');
-    if (!adminTokenValid(t)) return res.status(401).send('운영자 로그인이 필요해요.');
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="jjak-azit-${name}-${stamp}.csv"`);
-    res.send(csv());
-  });
-}
+app.get('/api/admin/backup.json', needAdmin, (_req, res) => {
+  res.setHeader('Content-Disposition', `attachment; filename="levelclear-backup-${stamp()}.json"`);
+  res.json(store.d);
+});
+app.post('/api/admin/restore', needAdmin, express.json({ limit: '8mb' }), (req, res) => {
+  if (!store.load(req.body)) return void res.status(400).json({ ok: false, reason: '백업 파일 형식이 올바르지 않아요.' });
+  store.flush();
+  show.syncDraw();
+  for (const s of sessions.all()) if (store.pass(s.no)) hooksTo(s.playerId, 'me', store.my(s.no));
+  io.to(ALL).emit('works', store.works());
+  sendEvent();
+  log('백업을 복원했어요');
+  res.json({ ok: true });
+});
+app.post('/api/admin/work-image/:id', needAdmin, express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '6mb' }), (req, res) => {
+  const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[String(req.get('content-type'))];
+  const id = Number(req.params.id);
+  if (!ext || !Buffer.isBuffer(req.body) || !Number.isInteger(id)) return void res.status(400).json({ ok: false, reason: 'PNG·JPG·WebP 이미지만 올릴 수 있어요.' });
+  const name = `u${id}-${Date.now().toString(36)}.${ext}`;
+  mkdirSync(UPLOAD_DIR, { recursive: true });
+  writeFileSync(path.join(UPLOAD_DIR, name), req.body);
+  const r = store.setWork(id, { image: `/expo-up/${name}` });
+  if (!r.ok) return void res.status(404).json(r);
+  io.to(ALL).emit('works', store.works());
+  res.json({ ok: true });
+});
+app.use('/expo-up', express.static(UPLOAD_DIR, { maxAge: '1d' }));
 
 if (existsSync(CLIENT_DIR)) {
-  app.use(
-    '/assets',
-    express.static(path.join(CLIENT_DIR, 'assets'), { immutable: true, maxAge: '30d', fallthrough: false }),
-  );
+  app.use('/assets', express.static(path.join(CLIENT_DIR, 'assets'), { immutable: true, maxAge: '30d', fallthrough: false }));
+  app.use('/expo', express.static(path.join(CLIENT_DIR, 'expo'), { maxAge: '1d', fallthrough: false }));
   app.use(express.static(CLIENT_DIR, { index: false, maxAge: 0 }));
   app.get('*', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(CLIENT_DIR, 'index.html'));
   });
-} else {
-  app.get('/', (_req, res) =>
-    res
-      .type('html')
-      .send(
-        '<meta charset="utf-8"><p>클라이언트가 아직 빌드되지 않았어요.</p>' +
-          '<p>개발 중이라면 <a href="http://localhost:5173">http://localhost:5173</a> 으로 접속하고, ' +
-          '배포하려면 <code>npm run build</code> 후 <code>npm start</code> 를 실행하세요.</p>',
-      ),
-  );
-}
+} else app.get('/', (_req, res) => res.type('html').send('<meta charset="utf-8"><p>클라이언트가 아직 빌드되지 않았어요. <code>npm run build</code> 후 다시 실행하세요.</p>'));
 
 const httpServer = createServer(app);
 
@@ -226,16 +185,18 @@ const httpServer = createServer(app);
 interface SocketData {
   token?: string;
   spectator?: boolean;
-  admin?: boolean;
   adminToken?: string;
   replaced?: boolean;
+  /** 초당 요청 제한 */
+  win?: number;
+  cnt?: number;
 }
 type IOSocket = Socket<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
-
 const io = new Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>(httpServer, {
   pingInterval: 10_000,
-  pingTimeout: 8_000,
+  pingTimeout: 12_000,
   maxHttpBufferSize: 16_000,
+  perMessageDeflate: { threshold: 2048 },
   cors: IS_PROD ? undefined : { origin: true },
 });
 
@@ -243,123 +204,171 @@ const plaza = new PlazaRoom(io);
 const sessions = new SessionStore();
 let nextPlayerId = 1;
 
-plaza.hooks = {
-  emitTo(playerId, ev, ...args) {
-    const s = sessions.byPlayer(playerId);
-    if (!s?.socketId) return;
-    const sock = io.sockets.sockets.get(s.socketId) as unknown as { emit: (e: string, ...a: unknown[]) => void } | undefined;
-    sock?.emit(ev, ...args);
-  },
-  isMuted(playerId) {
-    const s = sessions.byPlayer(playerId);
-    return !!s && settings.isMuted(s.ownerKey);
-  },
-  display: () => effectiveDisplay(),
-  teamNames: () => settings.data.teamNames,
-  stat: (playerId, key) => eggStat(playerId, key),
-  stage: () => stage.state(),
-  raid: () => raid.state(),
+type Args<E extends keyof ServerToClientEvents> = Parameters<ServerToClientEvents[E]>;
+function sockOf(playerId: number) {
+  const s = sessions.byPlayer(playerId);
+  return s?.socketId ? io.sockets.sockets.get(s.socketId) : undefined;
+}
+function hooksTo<E extends keyof ServerToClientEvents>(playerId: number, ev: E, ...args: Args<E>) {
+  (sockOf(playerId) as unknown as { emit(e: string, ...a: unknown[]): void } | undefined)?.emit(ev, ...args);
+}
+const noOf = (playerId: number) => sessions.byPlayer(playerId)?.no ?? 0;
+const playerOf = (passNo: number) => sessions.all().find((s) => s.no === passNo)?.playerId ?? null;
+
+store.onGrant = (n, g) => {
+  const id = playerOf(n);
+  if (id !== null) hooksTo(id, 'got', g);
+};
+store.onPass = (n) => {
+  const id = playerOf(n);
+  if (id !== null) hooksTo(id, 'me', store.my(n));
+  if (show.draw.phase !== 'rolling') show.syncDraw();
 };
 
-// ------------------------------------------------------------------ 경품 무대 (우수 PAIR 가챠 · 오늘의 행운 추첨)
-
-const stage = new EventStage({
-  plaza,
-  prizes,
-  sessions: () => sessions.all(),
-  broadcast: (st) => io.to(plaza.channel).emit('stage', st),
-  tell: (id, text) => plaza.hooks.emitTo(id, 'info', text),
-  log: (m) => log(m),
-});
-
-// ------------------------------------------------------------------ 과제 괴물 레이드
-
-const raid = new RaidGame(
-  {
-    plaza,
-    isHostSession: (id) => !!sessions.byPlayer(id)?.admin,
-    broadcast: (st) => io.to(plaza.channel).volatile.emit('raid', st),
-    fx: (list) => io.to(plaza.channel).emit('rfx', list),
-    log: (m) => log(m),
-  },
-  path.join(DATA_DIR, 'raid.json'),
-);
-
-// ------------------------------------------------------------------ 운영자를 찾아라!
-
-const hs = new HideSeek({
-  plaza,
-  prizes,
-  broadcast: (st) => {
-    io.to(plaza.channel).emit('hs', st);
-    // 운영자 화면(관전 소켓)에는 운영자 정보가 포함된 상태를 따로 보냄
-    for (const s of io.sockets.sockets.values()) if ((s as IOSocket).data.admin && !(s as IOSocket).data.token) s.emit('hs', hs.adminState());
-    // 운영자 본인은 자기가 운영자인 걸 알아야 함
-    if (hs.hostId !== null) plaza.hooks.emitTo(hs.hostId, 'hs', hs.adminState());
-  },
-  displayChanged: () => io.to(plaza.channel).emit('display', effectiveDisplay()),
-  notice: (text) => io.to(plaza.channel).emit('notice', text),
-  ownerKey: (id) => sessions.byPlayer(id)?.ownerKey ?? null,
-  isHostSession: (id) => !!sessions.byPlayer(id)?.admin,
-  log: (m) => log(m),
-});
-plaza.rules = hs;
-
-/** 운영자가 정한 화면 설정 + 숨바꼭질 중 강제 설정 (원래 설정은 그대로 보관 → 끝나면 자동 복원) */
-function effectiveDisplay(): DisplaySettings {
-  return hs.overrideDisplay(settings.data.display);
-}
-
-// ------------------------------------------------------------------ 이스터에그
-
-const STAT_EGG: Record<StatKey, EggId> = { swing: 'swing', sumung: 'sumung', dance: 'dance', prank: 'prank', secret: 'secret' };
-
-function eggStat(playerId: number, key: StatKey, n = 1) {
-  eggProgress(playerId, STAT_EGG[key], n);
-}
-
-function eggProgress(playerId: number, id: EggId, n: number) {
-  const s = sessions.byPlayer(playerId);
-  const info = plaza.get(playerId);
-  if (!s || !info || s.admin) return; // 운영자 계정은 최초 달성 경쟁에서 제외
-  if (eggs.add(s.ownerKey, id, n)) awardEgg(playerId, s, id);
-}
-
-function awardEgg(playerId: number, s: Session, id: EggId) {
-  const info = plaza.get(playerId);
-  if (!info) return;
-  const r = eggs.tryAward(id, s.ownerKey, info.nickname);
-  if (!r) return;
-  const def = EGG_BY_ID.get(id)!;
-  if (r.equipped) plaza.patch(playerId, { title: id });
-  const ev = { id, title: def.title, nickname: info.nickname, winnerId: playerId };
-  if (eggs.rec(id).broadcast) io.to(plaza.channel).emit('egg', ev);
-  else plaza.hooks.emitTo(playerId, 'egg', ev);
-  log(`이스터에그 최초 달성: ${info.nickname} — ${def.title}`);
-}
-
-// 1초마다: 온천·모닥불 체류 시간, 구역 방문 (서버 위치 기준)
-const campfire = WORLD.spots.campfire;
-setInterval(() => {
-  if (hs.active) return; // 숨바꼭질 중에는 집계하지 않음
-  for (const p of plaza.list()) {
-    if (p.status !== 'online') continue;
-    if (p.bath) eggProgress(p.id, 'spring', 1);
-    if (Math.hypot(p.x - campfire.x, p.y - campfire.y) <= 72) eggProgress(p.id, 'fire', 1);
-    const z = zoneAt(p.x, p.y);
-    const s = sessions.byPlayer(p.id);
-    if (z && s && !s.admin && EXPLORE_ZONES.includes(z.id) && eggs.rec('explorer').enabled && !eggs.rec('explorer').winner) {
-      if (eggs.visit(s.ownerKey, z.id) >= Math.min(eggs.rec('explorer').need, EXPLORE_ZONES.length)) awardEgg(p.id, s, 'explorer');
+const ENDING_FREEZE = new Set<EndingPhase>(ENDING_ORDER.filter((p) => p !== 'soon' && p !== 'title'));
+plaza.hooks = {
+  emitTo: hooksTo,
+  isMuted: (id) => !!store.pass(noOf(id))?.muted,
+  frozen: () => !show.ending.preview && ENDING_FREEZE.has(show.ending.phase),
+  gift: (from, to, food) => {
+    const a = noOf(from);
+    const b = noOf(to);
+    const name = foodDef(food)?.name ?? '';
+    if (!a || !b || !store.takeFood(a, food)) {
+      hooksTo(to, 'info', '선물이 사라졌어요. 다시 부탁해보세요.');
+      return false;
     }
-  }
-}, 1000).unref();
+    store.putFood(b, food);
+    hooksTo(from, 'info', `${plaza.get(to)?.nickname} 님에게 ${name} 선물 완료!`);
+    hooksTo(to, 'info', `${plaza.get(from)?.nickname} 님이 준 ${name}, 가방에 넣었어요.`);
+    return true;
+  },
+  stow: (id, food) => store.putFood(noOf(id), food),
+};
+setInterval(() => plaza.cleanTable(), 60_000).unref();
+
+// ------------------------------------------------------------------ 게임 방
+
+const coinAt = new Map<string, number>();
+const rooms = new RoomManager({
+  emitTo: hooksTo,
+  volatileTo: (id, ev, ...args) => (sockOf(id)?.volatile as unknown as { emit(e: string, ...a: unknown[]): void } | undefined)?.emit(ev, ...args),
+  profile: (id) => {
+    const p = plaza.get(id);
+    return p ? { nickname: p.nickname, look: p.look, grade: p.grade, gradeText: p.gradeText } : null;
+  },
+  enterGame: (id, game) => {
+    const p = plaza.get(id);
+    if (p?.food && !p.eating) {
+      store.putFood(noOf(id), p.food);
+      plaza.patch(id, { food: null });
+    }
+    plaza.setGame(id, game);
+    sockOf(id)?.leave(plaza.channel);
+  },
+  exitGame: (id) => {
+    plaza.setGame(id, null);
+    const s = sockOf(id);
+    if (!s) return;
+    s.join(plaza.channel);
+    s.emit('world', plaza.snapshot());
+  },
+  startBlock: () =>
+    !PLAY_MODES.includes(store.d.mode) ? `지금은 ${MODE_NAME[store.d.mode]} 시간이에요. 자유 활동 시간에 다시 시작할 수 있어요.` : store.d.roomsLocked ? '새 게임 시작이 잠시 닫혀 있어요.' : null,
+  finished: (game, o) => {
+    for (const id of o.done) {
+      const n = noOf(id);
+      if (!n) continue;
+      store.grant(n, `g:${game}`);
+      // 같은 게임을 아주 빠르게 반복해 코인을 모으는 것을 막음
+      const key = `${n}:${game}`;
+      if (Date.now() - (coinAt.get(key) ?? 0) > 40_000) {
+        coinAt.set(key, Date.now());
+        const win = o.winners.includes(id);
+        store.coins(n, COIN.game + (win ? COIN.win : 0), `${GAME_BY_ID[game].name} ${win ? '승리' : '참여 완료'}`);
+      }
+      const h = o.hands?.[id];
+      if (h !== undefined) store.giveItem(n, `pin${h}` as ItemId, ITEM_INFO[`pin${h}`].name);
+    }
+  },
+  healed: (game, id) => {
+    const n = noOf(id);
+    if (!n) return;
+    store.grant(n, `g:${game}`);
+    store.coins(n, COIN.heal, `${GAME_BY_ID[game].name} 작업량 달성`);
+  },
+  listChanged: () => sendRooms(),
+  log: (m) => log(m),
+});
+
+let roomsTimer: NodeJS.Timeout | null = null;
+function sendRooms() {
+  roomsTimer ??= setTimeout(() => {
+    roomsTimer = null;
+    io.to(ALL).emit('rooms', rooms.list());
+  }, 250);
+}
+
+// ------------------------------------------------------------------ 추첨 · 엔딩
+
+const show: Show = new Show(store, {
+  changed: () => sendEvent(true),
+  lists: (w, works) => {
+    if (show.ending.preview) for (const s of admins()) s.emit('elist', w, works);
+    else io.to(ALL).emit('elist', w, works);
+  },
+  began: () => {
+    store.d.mode = 'ending';
+    store.d.screen = 'ending';
+    store.save();
+    notice('곧 마지막 프로그램이 시작돼요. 진행 중인 게임을 마무리해주세요!');
+  },
+  gather: () => {
+    rooms.closeAll('마지막 프로그램을 위해 중앙 광장으로 모였어요.');
+    plaza.list().forEach((p, i) => plaza.moveTo(p.id, gatherSpot(i)));
+  },
+  ended: () => {
+    store.d.mode = 'closed';
+    store.save();
+  },
+  won: (n) => {
+    const id = playerOf(n);
+    if (id !== null) hooksTo(id, 'me', store.my(n));
+  },
+});
+
+function admins(): IOSocket[] {
+  return [...io.sockets.sockets.values()].filter((s) => adminTokenValid((s as IOSocket).data.adminToken)) as IOSocket[];
+}
+
+function eventState(forAdmin: boolean): EventState {
+  return {
+    mode: store.d.mode, screen: store.d.screen, roomsLocked: store.d.roomsLocked, online: plaza.onlineCount, wishes: store.wishes().length, schedule: store.d.schedule, qaLive: store.liveAsk(),
+    vr: store.vrState(), draw: show.draw, ending: show.ending.preview && !forAdmin ? { ...ENDING_OFF, ...store.d.ending } : show.ending, workNotes: store.noteCount,
+  };
+}
+let evTimer: NodeJS.Timeout | null = null;
+function sendEvent(now = false) {
+  const go = () => {
+    if (evTimer) clearTimeout(evTimer);
+    evTimer = null;
+    io.to(ALL).emit('ev', eventState(false));
+    if (show.ending.preview) for (const s of admins()) s.emit('ev', eventState(true));
+  };
+  if (now) go();
+  else evTimer ??= setTimeout(go, 400);
+}
+function notice(text: string) {
+  io.to(ALL).emit('notice', text);
+}
 
 plaza.start();
 
+// ------------------------------------------------------------------ 세션
+
 function ownerKeyFrom(uid: unknown): string {
-  // 기기 키가 없거나 이상하면 이번 세션에서만 쓰는 임시 키
   const u = typeof uid === 'string' && /^[a-zA-Z0-9-]{16,64}$/.test(uid) ? uid : randomUUID();
-  return sha(`azit:${u}`).slice(0, 32);
+  return sha(`level:${u}`).slice(0, 32);
 }
 
 function attach(socket: IOSocket, session: Session) {
@@ -374,144 +383,147 @@ function attach(socket: IOSocket, session: Session) {
   sessions.cancelGrace(session);
   session.socketId = socket.id;
   socket.data.token = session.token;
-  // 운영자는 재접속해도 권한 유지 (로그인이 만료·로그아웃되지 않았을 때만)
-  if (session.admin && adminTokenValid(session.adminToken)) {
-    socket.data.admin = true;
-    socket.data.adminToken = session.adminToken;
-  }
-  socket.join(plaza.channel);
+  socket.join(ALL);
+  if (!rooms.isPlaying(session.playerId)) socket.join(plaza.channel);
   plaza.setStatus(session.playerId, 'online');
-  hs.onHostBack(session.playerId);
+  rooms.setAway(session.playerId, false);
+  sendEvent();
 }
-
+function removeSession(session: Session, reason: 'left' | 'timeout') {
+  sessions.delete(session.token);
+  rooms.leave(session.playerId);
+  // 손에 든 음식은 store 로 돌아가야 하므로 세션 삭제 뒤에도 번호를 넘겨줌
+  const p = plaza.get(session.playerId);
+  if (p?.food && !p.eating) {
+    store.putFood(session.no, p.food);
+    p.food = null;
+  }
+  plaza.removePlayer(session.playerId, reason);
+  sendEvent();
+}
 function leave(socket: IOSocket) {
-  const token = socket.data.token;
-  if (!token) return;
-  const session = sessions.get(token);
+  const session = sessions.get(socket.data.token);
   socket.data.token = undefined;
   socket.leave(plaza.channel);
-  if (!session) return;
-  sessions.delete(token);
-  hs.onHostGone(session.playerId);
-  raid.removePlayer(session.playerId);
-  plaza.removePlayer(session.playerId, 'left');
-  log(`퇴장: ${session.nickname} (#${session.playerId})`);
+  socket.leave(ALL);
+  if (session) removeSession(session, 'left');
 }
-
-function me(socket: IOSocket): { session: Session; info: PlayerInfo } | null {
+function me(socket: IOSocket): { session: Session; info: PlayerInfo; no: number } | null {
   const session = sessions.get(socket.data.token);
   const info = session && plaza.get(session.playerId);
-  return session && info ? { session, info } : null;
+  return session && info ? { session, info, no: session.no } : null;
 }
-
-/** 게시판 쓰기·수정·삭제·하트·댓글은 게시판 근처에서만 (서버 위치로 판정, 통신 지연 여유 24px). 운영자 관리 기능은 별도 이벤트라 제한 없음 */
-const BOARD_REACH = WORLD.spots.board.r + 24;
-function boardFar(info: PlayerInfo): string | null {
-  const b = WORLD.spots.board;
-  return Math.hypot(info.x - b.x, info.y - b.y) > BOARD_REACH ? '게시판 가까이에서만 이용할 수 있어요. 게시판 앞으로 가주세요.' : null;
-}
-
-function authorOf(session: Session, info: PlayerInfo): Author {
+function joinOk(session: Session): JoinOk {
+  const s = rooms.snapshotFor(session.playerId);
   return {
-    ownerKey: session.ownerKey,
-    nickname: info.nickname,
-    role: info.role,
-    grade: info.grade,
-    gradeText: info.gradeText,
-    team: info.team,
-    look: info.look,
+    ok: true, selfId: session.playerId, token: session.token, world: plaza.snapshot(), pass: store.my(session.no), event: eventState(false), room: s.room, view: s.view, rooms: rooms.list(),
+    muted: !!store.pass(session.no)?.muted,
   };
 }
+function sendEndingLists(socket: IOSocket) {
+  if (show.ending.phase !== 'off' && !show.ending.preview) socket.emit('elist', show.wishes, show.works);
+}
 
-const lastNoteAt = new Map<string, number>();
-const lastCommentAt = new Map<string, number>();
-function cooldownLeft(map: Map<string, number>, key: string, ms: number) {
-  const wait = ms - (Date.now() - (map.get(key) ?? 0));
-  if (wait > 0) return Math.ceil(wait / 1000);
-  map.set(key, Date.now());
+const NOT_IN = { ok: false as const, reason: '마을에 입장한 뒤 이용할 수 있어요.' };
+const cools = new Map<string, number>();
+function cool(key: string, ms: number): number {
+  const left = (cools.get(key) ?? 0) - Date.now();
+  if (left > 0) return Math.ceil(left / 1000);
+  cools.set(key, Date.now() + ms);
+  if (cools.size > 5000) for (const [k, t] of cools) if (t < Date.now()) cools.delete(k);
   return 0;
 }
 
-const NO_AUTH = { ok: false as const, reason: '운영자 로그인이 필요해요.' };
-const NOT_IN = { ok: false as const, reason: '아지트에 입장한 뒤 이용할 수 있어요.' };
-
 io.on('connection', (rawSocket) => {
   const socket = rawSocket as IOSocket;
-  // 로그인 만료(12시간)·로그아웃 시 바로 권한이 사라지도록 매번 토큰을 확인
-  const isAdmin = () => !!socket.data.admin && adminTokenValid(socket.data.adminToken);
+  const isAdmin = () => adminTokenValid(socket.data.adminToken);
+  /** 소켓당 초당 요청 수 제한 */
+  const flood = (max = 25) => {
+    const now = Date.now();
+    if (now - (socket.data.win ?? 0) > 1000) {
+      socket.data.win = now;
+      socket.data.cnt = 0;
+    }
+    return (socket.data.cnt = (socket.data.cnt ?? 0) + 1) > max;
+  };
 
   socket.on('join', (payload, ack) => {
     if (typeof ack !== 'function') return;
+    if (cool(`join:${socket.id}`, 500)) return ack({ ok: false, reason: '잠시 뒤에 다시 시도해주세요.' });
     const profile = sanitizeProfile(payload?.profile);
     if ('error' in profile) return ack({ ok: false, reason: profile.error });
     if (socket.data.token) leave(socket);
-    if (plaza.size >= MAX_PLAYERS) return ack({ ok: false, reason: '아지트가 가득 찼어요. 잠시 후 다시 시도해주세요.' });
-
-    const ownerKey = ownerKeyFrom(payload?.uid);
-    const override = settings.data.teamOverrides[ownerKey];
+    const owner = ownerKeyFrom(payload?.uid);
+    const recover = typeof payload?.recover === 'string' ? payload.recover.slice(0, 8) : undefined;
+    // 복구 코드 마구잡이 대입 방지
+    if (recover && cool(`rec:${profile.pass}`, 3000)) return ack({ ok: false, code: 'bound', reason: '3초 뒤에 다시 시도해주세요.' });
+    const prev = sessions.all().find((s) => s.no === profile.pass);
+    const r = store.enter({ no: profile.pass, owner, nickname: profile.nickname, grade: profile.grade, gradeText: profile.gradeText ?? '', look: profile.look, recover });
+    if (!r.ok) return ack(r);
+    // 같은 패스의 이전 접속은 정리 (한 번호 = 한 캐릭터)
+    if (prev) {
+      const old = prev.socketId ? (io.sockets.sockets.get(prev.socketId) as IOSocket | undefined) : undefined;
+      removeSession(prev, 'left');
+      if (old) {
+        old.data.token = undefined;
+        old.data.replaced = true;
+        old.emit('replaced');
+        old.disconnect(true);
+      }
+    }
+    if (plaza.size >= MAX_PLAYERS) return ack({ ok: false, reason: '마을이 가득 찼어요. 잠시 후 다시 시도해주세요.' });
     const hint = payload?.pos;
-    const spawn =
-      hint && Number.isFinite(hint.x) && Number.isFinite(hint.y) && plaza.isWalkable(hint.x, hint.y)
-        ? { x: Math.round(hint.x), y: Math.round(hint.y) }
-        : plaza.spawnPoint();
+    const spawn = hint && Number.isFinite(hint.x) && Number.isFinite(hint.y) && plaza.isWalkable(hint.x, hint.y) ? { x: Math.round(hint.x), y: Math.round(hint.y) } : plaza.spawnPoint();
     const info: PlayerInfo = {
-      ...profile,
-      gradeText: profile.gradeText ?? '',
-      team: override ?? profile.team ?? -1,
-      id: nextPlayerId++,
-      x: spawn.x,
-      y: spawn.y,
-      dir: 0,
-      moving: false,
-      status: 'online',
-      joinedAt: Date.now(),
-      food: null,
-      eating: false,
-      bath: false,
-      seat: null,
-      followId: null,
-      noPrank: false,
-      host: false,
-      title: eggs.equipped(ownerKey),
+      id: nextPlayerId++, nickname: profile.nickname, role: profile.grade === 4 ? 'senior' : 'junior', grade: profile.grade, gradeText: profile.gradeText ?? '', look: profile.look,
+      x: spawn.x, y: spawn.y, dir: 0, moving: false, status: 'online', joinedAt: Date.now(), food: null, eating: false, bath: false, seat: null, followId: null, noPrank: false, game: null,
+      vr: !!r.pass.acts.vr,
     };
-    const session = sessions.create(randomUUID(), info.id, profile.nickname, ownerKey);
+    const session = sessions.create(randomUUID(), info.id, profile.nickname, owner, profile.pass);
     plaza.addPlayer(info);
     attach(socket, session);
-    log(
-      `입장: ${info.nickname} (#${info.id}, ${info.grade ? info.grade + '학년' : info.gradeText || '기타'} ${info.role === 'senior' ? '선배' : '후배'}) · 접속 ${plaza.onlineCount}명`,
-    );
-    const res: JoinResult = { ok: true, selfId: info.id, token: session.token, room: plaza.snapshot(info.id), muted: settings.isMuted(ownerKey) };
-    ack(res);
+    log(`입장: No.${profile.pass} ${info.nickname} · 접속 ${plaza.onlineCount}명`);
+    ack(joinOk(session));
+    sendEndingLists(socket);
+    if (r.first) socket.emit('got', { text: '첫 입장 선물', coins: COIN.entry });
   });
 
   socket.on('resume', (payload, ack) => {
     if (typeof ack !== 'function') return;
-    const token = typeof payload?.token === 'string' ? payload.token : '';
-    const session = sessions.get(token);
-    if (!session || !plaza.has(session.playerId)) return ack({ ok: false, reason: 'expired' });
+    const session = sessions.get(typeof payload?.token === 'string' ? payload.token : '');
+    if (!session || !plaza.has(session.playerId) || store.pass(session.no)?.blocked) return ack({ ok: false, reason: 'expired', code: 'expired' });
     attach(socket, session);
-    const room = plaza.snapshot(session.playerId);
-    if (session.playerId === hs.hostId) room.hs = hs.adminState();
-    ack({ ok: true, selfId: session.playerId, token: session.token, room, muted: settings.isMuted(session.ownerKey) });
+    ack(joinOk(session));
+    sendEndingLists(socket);
   });
 
   socket.on('spectate', (ack) => {
     if (typeof ack !== 'function') return;
     socket.data.spectator = true;
     socket.join(plaza.channel);
-    const room = plaza.snapshot(null);
-    if (socket.data.admin) room.hs = hs.adminState();
-    ack({ ok: true, room });
+    socket.join(ALL);
+    ack({ ok: true, world: plaza.snapshot(), event: eventState(isAdmin()), rooms: rooms.list(), wishes: store.wishes(), asks: store.asks() });
+    sendEndingLists(socket);
   });
 
   socket.on('m', (raw) => {
     const m = me(socket);
     const input = parseMove(raw);
-    if (!m || !input) return;
+    if (!m || !input || m.info.game) return;
     const fix = plaza.handleMove(m.session.playerId, input);
     if (fix) socket.emit('cx', fix.x, fix.y);
   });
-
+  socket.on('gi', (raw) => {
+    const m = me(socket);
+    const input = parseMove(raw);
+    if (m && input) rooms.move(m.session.playerId, input);
+  });
+  socket.on('ga', (raw, ack) => {
+    if (typeof ack !== 'function') return;
+    const m = me(socket);
+    if (!m || !raw || typeof raw !== 'object' || flood()) return ack(NOT_IN);
+    ack(rooms.act(m.session.playerId, raw));
+  });
   socket.on('act', (raw, ack) => {
     if (typeof ack !== 'function') return;
     const m = me(socket);
@@ -532,7 +544,6 @@ io.on('connection', (rawSocket) => {
     if (ch !== 'all' && ch !== 'fire' && ch !== 'bench' && ch !== 'table') return ack({ ok: false, reason: '알 수 없는 채팅방이에요.' });
     ack(plaza.chat(m.session.playerId, ch, text));
   });
-
   socket.on('emote', (kind) => {
     const m = me(socket);
     if (m) plaza.emote(m.session.playerId, kind);
@@ -544,8 +555,7 @@ io.on('connection', (rawSocket) => {
   socket.on('interact', (payload, ack) => {
     if (typeof ack !== 'function') return;
     const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    ack(plaza.interact(m.session.playerId, payload?.kind, Number(payload?.target)));
+    ack(m ? plaza.interact(m.session.playerId, payload?.kind, Number(payload?.target)) : NOT_IN);
   });
   socket.on('respond', (payload) => {
     const m = me(socket);
@@ -565,124 +575,14 @@ io.on('connection', (rawSocket) => {
     ack({ question: m ? plaza.fireQuestion(m.session.playerId, !!payload?.next) : '' });
   });
 
-  // ---------------------------------------------------------------- 게시판
+  // ---------------------------------------------------------------- 코인·방·메시지·Q&A·VR·갤러리
 
-  socket.on('boardList', (ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    ack({ notes: board.list(), mine: m ? board.mine(m.session.ownerKey) : { notes: [], comments: [], liked: [] } });
-  });
-
-  socket.on('boardPost', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack({ ok: false, reason: '아지트에 입장한 뒤 쪽지를 남길 수 있어요.' });
-    const far = boardFar(m.info);
-    if (far) return ack({ ok: false, reason: far });
-    if (settings.isMuted(m.session.ownerKey)) return ack({ ok: false, reason: '운영자가 글쓰기를 잠시 제한했어요.' });
-    const text = sanitizeNote(payload?.text, NOTE_MAX);
-    if (!text) return ack({ ok: false, reason: '쪽지 내용을 입력해주세요.' });
-    const wait = cooldownLeft(lastNoteAt, m.session.ownerKey, NOTE_COOLDOWN_MS);
-    if (wait) return ack({ ok: false, reason: `${wait}초 뒤에 다시 남길 수 있어요.` });
-    const c = Number(payload?.color);
-    const note = board.add(authorOf(m.session, m.info), text, Number.isInteger(c) && c >= 0 && c <= 4 ? c : 0, !!payload?.anon);
-    io.to(plaza.channel).emit('bn', note);
-    log(`쪽지: ${m.info.nickname}${note.anon ? '(익명)' : ''} — ${text.replace(/\n/g, ' ')}`);
-    ack({ ok: true, note });
-  });
-
-  socket.on('boardEdit', (payload, ack) => {
+  socket.on('lv', (req, ack) => {
     if (typeof ack !== 'function') return;
     const m = me(socket);
     if (!m) return ack(NOT_IN);
-    const far = boardFar(m.info);
-    if (far) return ack({ ok: false, reason: far });
-    const text = sanitizeNote(payload?.text, NOTE_MAX);
-    if (!text) return ack({ ok: false, reason: '쪽지 내용을 입력해주세요.' });
-    const r = board.edit(Number(payload?.id), m.session.ownerKey, text);
-    if (typeof r === 'string') return ack({ ok: false, reason: r });
-    io.to(plaza.channel).emit('bu', r);
-    ack({ ok: true });
-  });
-
-  socket.on('boardDelete', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    const far = boardFar(m.info);
-    if (far) return ack({ ok: false, reason: far });
-    const id = Number(payload?.id);
-    const r = board.remove(id, m.session.ownerKey);
-    if (r !== true) return ack({ ok: false, reason: r });
-    io.to(plaza.channel).emit('bd', id);
-    ack({ ok: true });
-  });
-
-  socket.on('boardLike', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    const far = boardFar(m.info);
-    if (far) return ack({ ok: false, reason: far });
-    const r = board.toggleLike(Number(payload?.id), m.session.ownerKey);
-    if (typeof r === 'string') return ack({ ok: false, reason: r });
-    io.to(plaza.channel).emit('bu', r.note);
-    ack({ ok: true, liked: r.liked, likes: r.note.likes });
-  });
-
-  socket.on('boardComments', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    const id = Number(payload?.id);
-    ack({ comments: board.commentsOf(id), mine: m ? board.myCommentIds(id, m.session.ownerKey) : [] });
-  });
-
-  socket.on('commentPost', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    const far = boardFar(m.info);
-    if (far) return ack({ ok: false, reason: far });
-    if (settings.isMuted(m.session.ownerKey)) return ack({ ok: false, reason: '운영자가 글쓰기를 잠시 제한했어요.' });
-    const text = sanitizeText(payload?.text, COMMENT_MAX);
-    if (!text) return ack({ ok: false, reason: '댓글 내용을 입력해주세요.' });
-    const wait = cooldownLeft(lastCommentAt, m.session.ownerKey, COMMENT_COOLDOWN_MS);
-    if (wait) return ack({ ok: false, reason: `${wait}초 뒤에 다시 남길 수 있어요.` });
-    const r = board.addComment(Number(payload?.noteId), authorOf(m.session, m.info), text);
-    if (typeof r === 'string') return ack({ ok: false, reason: r });
-    io.to(plaza.channel).emit('cn', r);
-    const n = board.note(r.noteId);
-    if (n) io.to(plaza.channel).emit('bu', n);
-    ack({ ok: true, comment: r });
-  });
-
-  socket.on('commentEdit', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    const far = boardFar(m.info);
-    if (far) return ack({ ok: false, reason: far });
-    const text = sanitizeText(payload?.text, COMMENT_MAX);
-    if (!text) return ack({ ok: false, reason: '댓글 내용을 입력해주세요.' });
-    const r = board.editComment(Number(payload?.id), m.session.ownerKey, text);
-    if (typeof r === 'string') return ack({ ok: false, reason: r });
-    io.to(plaza.channel).emit('cu', r);
-    ack({ ok: true });
-  });
-
-  socket.on('commentDelete', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    const far = boardFar(m.info);
-    if (far) return ack({ ok: false, reason: far });
-    const id = Number(payload?.id);
-    const r = board.removeComment(id, m.session.ownerKey);
-    if (typeof r === 'string') return ack({ ok: false, reason: r });
-    io.to(plaza.channel).emit('cdel', r.noteId, id);
-    const n = board.note(r.noteId);
-    if (n) io.to(plaza.channel).emit('bu', n);
-    ack({ ok: true });
+    if (!req || typeof req !== 'object' || flood()) return ack({ ok: false, reason: '조금 천천히 해주세요.' });
+    ack(handleLv(socket, m, req));
   });
 
   // ---------------------------------------------------------------- 운영자
@@ -690,398 +590,514 @@ io.on('connection', (rawSocket) => {
   socket.on('adminAuth', (payload, ack) => {
     if (typeof ack !== 'function') return;
     if (!adminTokenValid(payload?.token)) return ack({ ok: false, reason: '운영자 로그인이 만료됐어요. 다시 로그인해주세요.' });
-    socket.data.admin = true;
-    socket.data.adminToken = payload.token as string;
-    const m = me(socket);
-    if (m) {
-      m.session.adminToken = payload.token as string;
-      // 참가자 화면에서 로그인 = 운영자 아바타 (아바타 + 관리자 권한)
-      if (!m.session.admin) log(`운영자 로그인: ${m.info.nickname} (#${m.info.id})`);
-      m.session.admin = true;
-      if (!(hs.active && hs.hostId === m.info.id)) plaza.patch(m.info.id, { host: true, title: null });
-      if (hs.hostId === m.info.id) socket.emit('hs', hs.adminState());
-    } else {
-      socket.data.spectator = true;
-      socket.join(plaza.channel);
-      socket.emit('hs', hs.adminState());
-    }
+    socket.data.adminToken = payload.token;
+    socket.join(ALL);
     ack({ ok: true });
   });
-
-  // ---------------------------------------------------------------- 운영자를 찾아라!
-
-  socket.on('hsFind', (ack) => {
+  socket.on('adm', (req, ack) => {
     if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    const r = hs.find(m.session.playerId);
-    ack(r ? { ok: false, reason: r } : { ok: true });
-  });
-
-  socket.on('adminHs', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const cmd = payload?.cmd;
-    let r: string | null = null;
-    if (cmd === 'start') {
-      // 참가자 화면에서 운영자 로그인한 사람이 시작하면 본인이 운영자, 운영자 페이지에서는 고른 운영자
-      const self = me(socket);
-      const hostId = self?.session.admin ? self.session.playerId : Number(payload?.hostId);
-      const sec = payload?.searchSec === undefined ? undefined : Number(payload.searchSec);
-      r = raid.active ? '레이드가 진행 중이에요. 레이드를 닫은 뒤 시작해주세요.' : hs.start(hostId, sec);
-    } else if (cmd === 'end') hs.end();
-    else if (cmd === 'cancel') hs.cancel();
-    else if (cmd === 'reset') r = hs.reset();
-    else r = '알 수 없는 명령이에요.';
-    ack(r ? { ok: false, reason: r } : { ok: true });
-  });
-
-  socket.on('adminHsInfo', (ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const hosts = sessions
-      .all()
-      .filter((s) => s.admin && plaza.has(s.playerId))
-      .map((s) => ({ id: s.playerId, nickname: plaza.get(s.playerId)!.nickname, online: plaza.get(s.playerId)!.status === 'online' }));
-    ack({ ok: true, state: hs.adminState(), hosts, hostId: hs.hostId });
-  });
-
-  // ---------------------------------------------------------------- 우수 PAIR 가챠 · 오늘의 행운 추첨 · 무대
-
-  const done = (ack: (r: { ok: true } | { ok: false; reason: string }) => void, r: string | null) => ack(r ? { ok: false, reason: r } : { ok: true });
-
-  socket.on('adminPairInfo', (ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    ack(stage.pairInfo());
-  });
-
-  socket.on('adminPair', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const op = payload?.op;
-    const teamId = 'teamId' in (payload ?? {}) ? String((payload as { teamId: unknown }).teamId) : '';
-    if (op === 'save') return done(ack, stage.saveTeams((payload as { teams: unknown }).teams));
-    if (op === 'select') return done(ack, stage.selectTeam(teamId));
-    if (op === 'draw') return done(ack, stage.drawTeam(teamId));
-    if (op === 'redraw') return done(ack, stage.redrawTeam(teamId));
-    if (op === 'reset') return done(ack, stage.resetPair());
-    if (op === 'summary') return done(ack, stage.pairSummary());
-    done(ack, '알 수 없는 요청이에요.');
-  });
-
-  socket.on('adminLuckyInfo', (ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    ack(stage.luckyInfo());
-  });
-
-  socket.on('adminLucky', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const op = payload?.op;
-    if (op === 'exclude') {
-      stage.setExcludeHs(!!(payload as { value: unknown }).value);
-      return done(ack, null);
-    }
-    if (op === 'ready') return done(ack, stage.luckyReady());
-    if (op === 'draw') return done(ack, stage.luckyDraw());
-    if (op === 'reveal') return done(ack, stage.luckyReveal());
-    if (op === 'summary') return done(ack, stage.luckySummary());
-    done(ack, '알 수 없는 요청이에요.');
-  });
-
-  socket.on('adminStage', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    if (payload?.op === 'clear') stage.clear();
-    done(ack, null);
-  });
-
-  // ---------------------------------------------------------------- 과제 괴물 레이드
-
-  socket.on('raidJoin', (ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    if (hs.active) return ack({ ok: false, reason: '숨바꼭질이 끝난 뒤에 참여할 수 있어요.' });
-    done(ack, raid.join(m.session.playerId));
-  });
-
-  socket.on('raidLeave', () => {
-    const m = me(socket);
-    if (m) raid.leave(m.session.playerId);
-  });
-
-  socket.on('ri', (inp) => {
-    const m = me(socket);
-    if (!m || !inp || typeof inp !== 'object') return;
-    const a = inp.a;
-    raid.input(m.session.playerId, {
-      x: typeof inp.x === 'number' ? inp.x : undefined,
-      y: typeof inp.y === 'number' ? inp.y : undefined,
-      d: typeof inp.d === 'number' ? inp.d : undefined,
-      a: a === 'atk' || a === 'dodge' || a === 'revive' || a === 'final' || a === 'help' ? a : undefined,
-    });
-  });
-
-  socket.on('adminRaid', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const op = payload?.op;
-    if (op !== 'open' && op !== 'close' && hs.active) return done(ack, '숨바꼭질이 진행 중이에요.');
-    if (op === 'open') {
-      if (hs.active) return done(ack, '숨바꼭질이 끝난 뒤에 열 수 있어요.');
-      return done(ack, raid.open());
-    }
-    if (op === 'start') return done(ack, raid.start());
-    if (op === 'pause') return done(ack, raid.pause());
-    if (op === 'resume') return done(ack, raid.resume());
-    if (op === 'stop') return done(ack, raid.stop());
-    if (op === 'reset') return done(ack, raid.restart());
-    if (op === 'awards') return done(ack, raid.beginAwards());
-    if (op === 'next') return done(ack, raid.next());
-    if (op === 'prev') return done(ack, raid.prev());
-    if (op === 'allAwards') return done(ack, raid.all());
-    if (op === 'close') {
-      raid.close();
-      return done(ack, null);
-    }
-    if (op === 'debugHazard' && !IS_PROD) {
-      raid.debugDeadline(Number(payload.ratio) === 1 ? 1 : 0);
-      return done(ack, null);
-    }
-    if (op === 'debugCalm' && !IS_PROD) {
-      raid.debugCalm();
-      return done(ack, null);
-    }
-    if (op === 'debugDown' && !IS_PROD) {
-      raid.debugDown(Number(payload.id));
-      return done(ack, null);
-    }
-    if (op === 'debugHp' && !IS_PROD) {
-      raid.debugSetHp(Number(payload.ratio));
-      return done(ack, null);
-    }
-    done(ack, '알 수 없는 요청이에요.');
-  });
-
-  socket.on('adminRaidInfo', (ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    ack(raid.adminInfo());
-  });
-
-  // ---------------------------------------------------------------- 상품
-
-  socket.on('adminPrizes', (ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    ack(prizes.summary());
-  });
-
-  socket.on('adminPrizeSet', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    let r: string | null = '알 수 없는 요청이에요.';
-    if (payload?.op === 'paid') r = prizes.setPaid(Number(payload.awardId), !!payload.paid);
-    if (payload?.op === 'revoke') r = prizes.revoke(Number(payload.awardId));
-    if (payload?.op === 'alloc') {
-      const a = payload.alloc ?? {};
-      r = prizes.setAlloc(String(payload.itemId), Number(payload.total), {
-        hideseek: a.hideseek === undefined ? undefined : Number(a.hideseek),
-        draw: a.draw === undefined ? undefined : Number(a.draw),
-      });
-    }
-    if (!r) log(`상품 기록 변경: ${payload.op}`);
-    ack(r ? { ok: false, reason: r } : { ok: true });
-  });
-
-  // ---------------------------------------------------------------- 이스터에그 · 칭호
-
-  socket.on('myTitles', (ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    ack(m ? eggs.titlesOf(m.session.ownerKey) : { owned: [], equipped: null });
-  });
-
-  socket.on('setTitle', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    const m = me(socket);
-    if (!m) return ack(NOT_IN);
-    const id = payload?.id ?? null;
-    if (id !== null && !EGG_IDS.includes(id)) return ack({ ok: false, reason: '알 수 없는 칭호예요.' });
-    const r = eggs.equip(m.session.ownerKey, id);
-    if (r) return ack({ ok: false, reason: r });
-    plaza.patch(m.info.id, { title: id });
-    ack({ ok: true });
-  });
-
-  socket.on('adminEggs', (ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    ack(eggs.adminRows());
-  });
-
-  socket.on('adminEggSet', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const id = payload?.id;
-    if (!id || !EGG_IDS.includes(id)) return ack({ ok: false, reason: '이스터에그를 찾을 수 없어요.' });
-    if (payload.reset) {
-      const owner = eggs.reset(id);
-      // 칭호를 회수당한 참가자가 접속 중이면 이름표 갱신
-      if (owner)
-        for (const s of sessions.all()) if (s.ownerKey === owner && plaza.has(s.playerId)) plaza.patch(s.playerId, { title: eggs.equipped(owner) });
-      log(`이스터에그 기록 초기화: ${EGG_BY_ID.get(id)?.title}`);
-      return ack({ ok: true });
-    }
-    const r = eggs.set(id, {
-      enabled: typeof payload.enabled === 'boolean' ? payload.enabled : undefined,
-      need: payload.need === undefined ? undefined : Number(payload.need),
-      broadcast: typeof payload.broadcast === 'boolean' ? payload.broadcast : undefined,
-    });
-    ack(r ? { ok: false, reason: r } : { ok: true });
-  });
-
-  socket.on('adminPlayers', (ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack([]);
-    ack(
-      plaza.snapshot().players.map((p) => {
-        const s = sessions.byPlayer(p.id);
-        return { ...p, muted: !!s && settings.isMuted(s.ownerKey), ownerKey: s?.ownerKey.slice(0, 8) ?? '' };
-      }),
-    );
-  });
-
-  socket.on('adminSetTeam', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const id = Number(payload?.id);
-    const team = Number(payload?.team);
-    const s = sessions.byPlayer(id);
-    if (!s || !plaza.has(id) || !(team === -1 || TEAMS.some((t) => t.id === team))) return ack({ ok: false, reason: '참가자를 찾을 수 없어요.' });
-    settings.data.teamOverrides[s.ownerKey] = team;
-    settings.save();
-    plaza.patch(id, { team });
-    ack({ ok: true });
-  });
-
-  socket.on('adminMute', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const id = Number(payload?.id);
-    const s = sessions.byPlayer(id);
-    if (!s) return ack({ ok: false, reason: '참가자를 찾을 수 없어요.' });
-    settings.setMuted(s.ownerKey, !!payload?.muted);
-    plaza.hooks.emitTo(id, 'muted', !!payload?.muted);
-    ack({ ok: true });
-  });
-
-  socket.on('adminNotice', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const text = sanitizeText(payload?.text, 80);
-    if (!text) return ack({ ok: false, reason: '공지 내용을 입력해주세요.' });
-    io.to(plaza.channel).emit('notice', text);
-    log(`공지: ${text}`);
-    ack({ ok: true });
-  });
-
-  socket.on('adminDisplay', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const d = settings.data.display;
-    for (const k of ['hideNames', 'hideTeams', 'hideBubbles', 'photo'] as (keyof DisplaySettings)[])
-      if (typeof payload?.[k] === 'boolean') d[k] = payload[k]!;
-    settings.save();
-    io.to(plaza.channel).emit('display', effectiveDisplay());
-    ack({ ok: true });
-  });
-
-  socket.on('adminTeamNames', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const names = Array.isArray(payload?.names) ? payload.names : [];
-    settings.data.teamNames = TEAMS.map((t, i) => sanitizeText(names[i], 8) ?? t.defaultName);
-    settings.save();
-    io.to(plaza.channel).emit('teamNames', settings.data.teamNames);
-    ack({ ok: true });
-  });
-
-  socket.on('adminBoard', (ack) => {
-    if (typeof ack !== 'function') return;
-    ack(isAdmin() ? board.adminList() : []);
-  });
-
-  socket.on('adminDeleteNote', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const id = Number(payload?.id);
-    const r = board.remove(id, null);
-    if (r !== true) return ack({ ok: false, reason: r });
-    io.to(plaza.channel).emit('bd', id);
-    log(`운영자가 쪽지 #${id} 삭제`);
-    ack({ ok: true });
-  });
-
-  socket.on('adminDeleteComment', (payload, ack) => {
-    if (typeof ack !== 'function') return;
-    if (!isAdmin()) return ack(NO_AUTH);
-    const id = Number(payload?.id);
-    const r = board.removeComment(id, null);
-    if (typeof r === 'string') return ack({ ok: false, reason: r });
-    io.to(plaza.channel).emit('cdel', r.noteId, id);
-    const n = board.note(r.noteId);
-    if (n) io.to(plaza.channel).emit('bu', n);
-    ack({ ok: true });
+    if (!isAdmin()) return ack({ ok: false, reason: '운영자 로그인이 필요해요.' });
+    if (!req || typeof req !== 'object') return ack({ ok: false, reason: '알 수 없는 요청이에요.' });
+    ack(handleAdm(req));
   });
 
   socket.on('leave', () => leave(socket));
-
   socket.on('disconnect', () => {
     const token = socket.data.token;
     if (!token || socket.data.replaced) return;
     const session = sessions.get(token);
     if (!session || session.socketId !== socket.id) return;
     session.socketId = null;
-    plaza.releaseAll(session.playerId); // 좌석·놀이기구·따라가기 즉시 정리
+    plaza.releaseAll(session.playerId);
     plaza.setStatus(session.playerId, 'away');
-    hs.onHostAway(session.playerId);
+    rooms.setAway(session.playerId, true);
+    sendEvent();
     sessions.startGrace(session, GRACE_MS, () => {
-      hs.onHostGone(session.playerId);
-      raid.removePlayer(session.playerId);
-      plaza.removePlayer(session.playerId, 'timeout');
-      log(`연결 종료: ${session.nickname} (#${session.playerId})`);
+      removeSession(session, 'timeout');
+      log(`연결 종료: No.${session.no} ${session.nickname}`);
     });
   });
 });
 
-function log(msg: string) {
-  const t = new Date().toLocaleTimeString('ko-KR', { hour12: false, timeZone: 'Asia/Seoul' });
-  console.log(`[${t}] ${msg}`);
+function handleLv(socket: IOSocket, m: { session: Session; info: PlayerInfo; no: number }, req: LvReq): LvRes {
+  const pid = m.session.playerId;
+  const n = m.no;
+  const bad = (reason: string): LvRes => ({ ok: false, reason });
+  const muted = () => !!store.pass(n)?.muted;
+  switch (req.op) {
+    case 'buy':
+      return FOOD_IDS.includes(req.food) ? store.buy(n, req.food) : bad('메뉴를 찾을 수 없어요.');
+    case 'hold': {
+      if (m.info.game || m.info.bath) return bad('지금은 들 수 없어요.');
+      if (m.info.eating) return bad('지금 먹는 중이에요.');
+      if (!FOOD_IDS.includes(req.food) || !store.takeFood(n, req.food)) return bad('가방에 없는 음식이에요.');
+      if (m.info.food) store.putFood(n, m.info.food);
+      plaza.patch(pid, { food: req.food });
+      return { ok: true };
+    }
+    case 'stow':
+      if (!m.info.food || m.info.eating) return bad('손에 든 음식이 없어요.');
+      store.putFood(n, m.info.food);
+      plaza.patch(pid, { food: null });
+      return { ok: true };
+    case 'gift':
+      if (!(store.pass(n)!.inv[req.food as FoodId]! > 0)) return bad('가방에 없는 음식이에요.');
+      return plaza.offerGift(pid, Number(req.to), req.food);
+    case 'place':
+      return plaza.placeFood(pid);
+    case 'take':
+      return plaza.takeFood(pid, String(req.seat));
+    case 'rooms':
+      return { ok: true, rooms: rooms.list() };
+    case 'create': {
+      if (!GAME_IDS.includes(req.game as GameId)) return bad('알 수 없는 게임이에요.');
+      const title = sanitizeText(req.title, 20) ?? `${m.info.nickname}의 방`;
+      return rooms.create(pid, req.game, title, Number(req.max), !!req.priv, req.opts ?? {});
+    }
+    case 'join':
+      if (req.code && cool(`code:${pid}`, 1500)) return bad('잠시 뒤에 다시 시도해주세요.');
+      return rooms.join(pid, Number(req.room), req.code ? String(req.code) : undefined, !!req.spectate);
+    case 'leave':
+      rooms.leave(pid);
+      return { ok: true };
+    case 'ready':
+      return rooms.ready(pid, !!req.v);
+    case 'start':
+      return rooms.start(pid);
+    case 'host':
+      return rooms.give(pid, Number(req.to));
+    case 'kick':
+      return rooms.kick(pid, Number(req.id));
+    case 'opts':
+      return rooms.setOpts(pid, req.opts ?? {});
+    case 'again':
+      return rooms.again(pid);
+    case 'gchat': {
+      const text = sanitizeText(req.text, CHAT_MAX);
+      if (!text) return bad('메시지를 입력해주세요.');
+      if (muted()) return bad('운영자가 채팅을 잠시 제한했어요.');
+      if (cool(`gc:${pid}`, 500)) return bad('조금 천천히 보내주세요.');
+      return rooms.chat(pid, text);
+    }
+    case 'wishes':
+      return { ok: true, list: store.wishes(), ...store.wishesOf(n) };
+    case 'wish':
+    case 'wishEdit': {
+      if (muted()) return bad('운영자가 글쓰기를 잠시 제한했어요.');
+      const text = sanitizeNote(req.text, WISH_MAX);
+      if (!text || Array.from(text.replace(/\s/g, '')).length < WISH_MIN) return bad(`${WISH_MIN}자 이상 적어주세요.`);
+      const w = cool(`wish:${n}`, 3000);
+      if (w) return bad(`${w}초 뒤에 다시 남길 수 있어요.`);
+      const r = req.op === 'wish' ? store.addWish(n, text, !!req.anon) : store.editWish(n, Number(req.id), text, !!req.anon);
+      if (!r.ok) return r;
+      if (r.visible) io.to(ALL).emit('wish', req.op === 'wish' ? 'add' : 'upd', r.wish);
+      else if (req.op === 'wishEdit') io.to(ALL).emit('wish', 'del', r.wish);
+      if (store.grant(n, 'msg')) store.coins(n, COIN.social, '축하 메시지');
+      sendEvent();
+      return { ok: true, pending: !r.visible };
+    }
+    case 'heart': {
+      const r = store.heartWish(n, Number(req.id));
+      if (!r.ok) return r;
+      io.to(ALL).emit('wish', 'upd', r.wish);
+      return { ok: true, on: r.on };
+    }
+    case 'asks':
+      return { ok: true, list: store.asks(), liked: store.likedAsks(n) };
+    case 'ask': {
+      if (muted()) return bad('운영자가 글쓰기를 잠시 제한했어요.');
+      const text = sanitizeText(req.text, ASK_MAX);
+      if (!text || Array.from(text).length < 4) return bad('질문을 조금 더 자세히 적어주세요.');
+      const w = cool(`ask:${n}`, 5000);
+      if (w) return bad(`${w}초 뒤에 다시 질문할 수 있어요.`);
+      const r = store.addAsk(n, text, !!req.anon);
+      if (!r.ok) return r;
+      io.to(ALL).emit('ask', 'add', r.q);
+      if (store.grant(n, 'qa')) store.coins(n, COIN.social, '선배님 Q&A');
+      return { ok: true };
+    }
+    case 'askLike': {
+      const r = store.likeAsk(n, Number(req.id));
+      if (!r.ok) return r;
+      io.to(ALL).emit('ask', 'upd', r.q);
+      // 운영진이 준비한 예비 질문이 아니라 참가자의 실제 질문에 공감했을 때 인증
+      if (r.on && !r.q.preset && store.grant(n, 'qa')) store.coins(n, COIN.social, '선배님 Q&A');
+      return { ok: true, on: r.on };
+    }
+    case 'vrJoin': {
+      const r = store.vrJoin(n, String(req.game));
+      if (r.ok) sendEvent();
+      return r;
+    }
+    case 'vrLeave':
+      store.vrLeave(n);
+      sendEvent();
+      return { ok: true };
+    case 'endingList':
+      return { ok: true, wishes: show.wishes, works: show.works };
+    // -------------------------------------------------------------- 졸업전시
+    case 'expoEnter': {
+      if (!show.ending.preview && show.ending.phase !== 'off') return bad('지금은 마지막 프로그램 시간이에요.');
+      const r = rooms.enterExpo(pid);
+      if (r.ok) store.giveItem(n, 'ticket', ITEM_INFO.ticket.name);
+      return r;
+    }
+    case 'works':
+      return { ok: true, works: store.works() };
+    case 'workSeen':
+      if (cool(`seen:${n}`, 700)) return { ok: true, seen: store.pass(n)!.seen.length };
+      return { ok: true, seen: store.seeWork(n, Number(req.id)) };
+    case 'workNotes':
+      return { ok: true, ...store.notesOf(Number(req.id), n) };
+    case 'workNote': {
+      if (muted()) return bad('운영자가 글쓰기를 잠시 제한했어요.');
+      if (!(req.kind in NOTE_KIND)) return bad('종류를 골라주세요.');
+      const text = sanitizeNote(req.text, WORK_NOTE_MAX);
+      if (!text || Array.from(text.replace(/\s/g, '')).length < 2) return bad('내용을 적어주세요.');
+      const w = cool(`note:${n}`, 3000);
+      if (w) return bad(`${w}초 뒤에 다시 남길 수 있어요.`);
+      const r = store.addNote(n, Number(req.id), req.kind, text, !!req.anon);
+      if (!r.ok) return r;
+      io.to(ALL).emit('wnote', 'add', r.note);
+      // 선배님 작품에 남긴 감상·축하도 선후배 교류(축하 메시지) 활동으로 인정. 질문은 Q&A 로 인정
+      const enough = Array.from(text.replace(/\s/g, '')).length >= WISH_MIN;
+      const a = req.kind === 'ask' ? 'qa' : 'msg';
+      if (enough && store.grant(n, a)) store.coins(n, COIN.social, '작품 방명록');
+      sendEvent();
+      return { ok: true };
+    }
+    case 'workNoteDelete': {
+      const note = store.deleteNote(Number(req.id), n);
+      if (!note) return bad('내가 쓴 글만 지울 수 있어요.');
+      io.to(ALL).emit('wnote', 'del', note);
+      return { ok: true };
+    }
+    case 'workHeart': {
+      const r = store.heartNote(n, Number(req.id));
+      if (!r.ok) return r;
+      io.to(ALL).emit('wnote', 'upd', r.note);
+      return { ok: true, on: r.on };
+    }
+  }
+  void socket;
+  return bad('알 수 없는 요청이에요.');
 }
 
+function handleAdm(req: AdmReq): AdmRes {
+  const bad = (reason: string): AdmRes => ({ ok: false, reason });
+  const ok: AdmRes = { ok: true };
+  const strRes = (r: string | null): AdmRes => (r ? bad(r) : ok);
+  switch (req.op) {
+    case 'info':
+      return {
+        ok: true,
+        info: {
+          issued: store.d.issued,
+          passes: store.adminPasses((n) => {
+            const id = playerOf(n);
+            return { online: id !== null && plaza.get(id)?.status === 'online', room: id !== null ? rooms.nameOf(id) : null };
+          }),
+          rooms: rooms.list(), wishes: store.adminWishes(), questions: store.adminAsks(), winners: show.draw.phase === 'rolling' ? store.d.winners.slice(0, -1) : store.d.winners,
+          drawPool: store.d.drawPool, vrRecords: store.d.vrRecords, works: store.works(true), workNotes: store.adminNotes(), preReview: store.d.preReview,
+          uptime: Date.now() - startedAt, spectators: [...io.sockets.sockets.values()].filter((s) => (s as IOSocket).data.spectator).length,
+        },
+      };
+    case 'mode': {
+      if (!MODES.includes(req.mode)) return bad('알 수 없는 모드예요.');
+      const was = store.d.mode;
+      store.d.mode = req.mode;
+      store.save();
+      if (was !== req.mode) {
+        const text: Partial<Record<Mode, string>> = {
+          free: '자유 활동 시간이에요! 게임 방을 열고, 전시를 보고, VR도 체험해보세요.',
+          official: '곧 공식 프로그램이 시작돼요. 진행 중인 게임은 마저 끝내도 괜찮아요.',
+          qa: '선후배 Q&A 시간이에요. 강의실 앞 화면을 봐주세요!',
+          lucky: '곧 럭키 드로우가 시작돼요. 진행 중인 게임은 마저 끝내고 앞 화면을 봐주세요!',
+        };
+        if (text[req.mode]) notice(text[req.mode]!);
+        log(`모드 변경: ${MODE_NAME[req.mode]}`);
+      }
+      sendEvent(true);
+      return ok;
+    }
+    case 'screen':
+      if (!SCREEN_VIEWS.includes(req.view)) return bad('알 수 없는 화면이에요.');
+      store.d.screen = req.view;
+      store.save();
+      sendEvent(true);
+      return ok;
+    case 'lockRooms':
+      store.d.roomsLocked = !!req.v;
+      store.save();
+      sendEvent(true);
+      return ok;
+    case 'notice': {
+      const text = sanitizeText(req.text, 80);
+      if (!text) return bad('공지 내용을 입력해주세요.');
+      notice(text);
+      return ok;
+    }
+    case 'issued': {
+      const a = Math.round(Number(req.from));
+      const b = Math.round(Number(req.to));
+      if (!(a >= 1 && b >= a && b <= 9999)) return bad('번호 범위를 확인해주세요.');
+      store.d.issued = [a, b];
+      store.save();
+      return ok;
+    }
+    case 'act':
+      if (!ACTIVITY_IDS.includes(req.act) || !store.pass(req.no)) return bad('등록되지 않은 패스예요.');
+      if (req.on) store.grant(req.no, req.act, 'admin');
+      else store.revokeAct(req.no, req.act);
+      return ok;
+    case 'coins':
+      if (!store.pass(req.no)) return bad('등록되지 않은 패스예요.');
+      store.coins(req.no, Math.max(-999, Math.min(999, Number(req.n) || 0)), '운영진 선물');
+      return ok;
+    case 'item':
+      return store.setItem(req.no, req.item, !!req.on);
+    case 'unbind': {
+      const r = store.unbind(req.no);
+      const s = sessions.all().find((x) => x.no === req.no);
+      if (s) {
+        const sock = s.socketId ? (io.sockets.sockets.get(s.socketId) as IOSocket | undefined) : undefined;
+        removeSession(s, 'left');
+        if (sock) {
+          sock.data.token = undefined;
+          sock.disconnect(true);
+        }
+      }
+      return r;
+    }
+    case 'exclude':
+    case 'block':
+    case 'mute': {
+      const p = store.pass(req.no);
+      if (!p) return bad('등록되지 않은 패스예요.');
+      if (req.op === 'exclude') p.excluded = !!req.v;
+      if (req.op === 'mute') {
+        p.muted = !!req.v;
+        const id = playerOf(req.no);
+        if (id !== null) hooksTo(id, 'muted', p.muted);
+      }
+      if (req.op === 'block') {
+        p.blocked = !!req.v;
+        const s = sessions.all().find((x) => x.no === req.no);
+        if (p.blocked && s) {
+          const sock = s.socketId ? io.sockets.sockets.get(s.socketId) : undefined;
+          removeSession(s, 'left');
+          sock?.disconnect(true);
+        }
+      }
+      store.save();
+      show.syncDraw();
+      return ok;
+    }
+    case 'register': {
+      const nick = sanitizeNickname(req.nickname);
+      const g = Number(req.grade);
+      if (!nick || !(g >= 0 && g <= 4)) return bad(`닉네임(${NICK_MAX}자 이내)과 학년을 확인해주세요.`);
+      return store.register(Number(req.no), nick, g as 0 | 1 | 2 | 3 | 4);
+    }
+    case 'closeRoom':
+      return rooms.close(Number(req.id)) ? ok : bad('이미 닫힌 방이에요.');
+    case 'closeAll':
+      rooms.closeAll('운영진이 모든 방을 정리했어요.');
+      return ok;
+    case 'preReview':
+      store.d.preReview = !!req.v;
+      store.save();
+      return ok;
+    case 'wish': {
+      const r = store.setWish(req.id, req.set ?? {});
+      if (!r) return bad('메시지를 찾을 수 없어요.');
+      if (r.before !== r.after) io.to(ALL).emit('wish', r.after ? 'add' : 'del', r.wish);
+      sendEvent();
+      return ok;
+    }
+    case 'wishMove':
+      store.moveWish(req.id, req.dir);
+      return ok;
+    case 'wishDelete': {
+      const w = store.deleteWish(req.id);
+      if (w) io.to(ALL).emit('wish', 'del', w);
+      sendEvent();
+      return ok;
+    }
+    case 'ask': {
+      const list = store.setAsk(req.id, req.set ?? {});
+      if (!list.length) return bad('질문을 찾을 수 없어요.');
+      for (const { q, hidden } of list) io.to(ALL).emit('ask', hidden ? 'del' : 'upd', q);
+      if (req.set?.status === 'live') store.d.screen = 'qa';
+      sendEvent(true);
+      return ok;
+    }
+    case 'work': {
+      const set = req.set ?? {};
+      const r = store.setWork(req.id, {
+        title: set.title === undefined ? undefined : sanitizeText(set.title, 60) ?? undefined,
+        designers: Array.isArray(set.designers) ? set.designers.map((d) => sanitizeText(d, 20)).filter((d): d is string => !!d).slice(0, 8) : undefined,
+        desc: set.desc === undefined ? undefined : sanitizeNote(set.desc, 800) ?? undefined,
+        hidden: set.hidden, inEnding: set.inEnding,
+      });
+      io.to(ALL).emit('works', store.works());
+      return r;
+    }
+    case 'workNote': {
+      const set = req.set ?? {};
+      const r = store.setNote(req.id, { hidden: set.hidden, inEnding: set.inEnding, answer: set.answer === undefined ? undefined : sanitizeNote(set.answer, 200) ?? '' });
+      if (!r) return bad('글을 찾을 수 없어요.');
+      io.to(ALL).emit('wnote', r.hidden ? 'del' : 'upd', r.note);
+      return ok;
+    }
+    case 'workNoteDelete': {
+      const note = store.deleteNote(req.id, null);
+      if (note) io.to(ALL).emit('wnote', 'del', note);
+      return ok;
+    }
+    // ---------------------------------------------------------------- VR
+    case 'vrGame': {
+      const g = store.d.vrGames.find((x) => x.id === req.id);
+      if (!g) return bad('VR 게임을 찾을 수 없어요.');
+      if (req.name !== undefined) g.name = sanitizeText(req.name, 24) ?? g.name;
+      if (req.desc !== undefined) g.desc = sanitizeText(req.desc, 60) ?? g.desc;
+      if (typeof req.open === 'boolean') g.open = req.open;
+      store.save();
+      sendEvent();
+      return ok;
+    }
+    case 'vrPlay': {
+      const q = store.vrPlay(req.id);
+      if (!q) return bad('대기열에서 찾을 수 없어요.');
+      const id = playerOf(q.no);
+      if (id !== null) hooksTo(id, 'notice', `No.${q.no} ${q.nickname} 님, VR 차례예요! VR 존으로 와주세요.`);
+      sendEvent();
+      return ok;
+    }
+    case 'vrDone': {
+      const q = store.d.vrQueue.find((x) => x.id === req.id);
+      if (!q) return bad('대기열에서 찾을 수 없어요.');
+      store.vrRemove(req.id);
+      const r = store.vrCert(q.no, q.game, score(req.score));
+      vrBadge(q.no);
+      sendEvent();
+      return r;
+    }
+    case 'vrRemove':
+      store.vrRemove(req.id);
+      sendEvent();
+      return ok;
+    case 'vrCert': {
+      const r = store.vrCert(Number(req.no), req.game, score(req.score));
+      vrBadge(Number(req.no));
+      sendEvent();
+      return r;
+    }
+    case 'vrRecordDelete':
+      store.d.vrRecords = store.d.vrRecords.filter((r) => r.id !== req.id);
+      store.save();
+      sendEvent();
+      return ok;
+    // ---------------------------------------------------------------- 럭키 드로우
+    case 'drawLock':
+      if (show.draw.phase === 'rolling') return bad('추첨이 진행 중이에요.');
+      store.lockPool(!!req.v);
+      show.syncDraw();
+      sendEvent(true);
+      return ok;
+    case 'drawReady':
+      if (![1, 2, 3].includes(req.rank)) return bad('등수를 골라주세요.');
+      store.d.screen = 'draw';
+      return strRes(show.ready(req.rank));
+    case 'drawGo':
+      store.d.screen = 'draw';
+      return strRes(show.go());
+    case 'drawList':
+      store.d.screen = 'draw';
+      show.list();
+      return ok;
+    case 'drawVoid': {
+      const w = store.d.winners.find((x) => x.id === req.id && !x.voided);
+      if (!w) return bad('당첨 기록을 찾을 수 없어요.');
+      w.voided = sanitizeText(req.reason, 60) ?? '부재';
+      store.flush();
+      show.voided(w.id);
+      const id = playerOf(w.no);
+      if (id !== null) hooksTo(id, 'me', store.my(w.no));
+      log(`당첨 취소: ${w.rank}등 No.${w.no} (${w.voided})`);
+      return ok;
+    }
+    case 'drawClaim': {
+      const w = store.d.winners.find((x) => x.id === req.id);
+      if (!w) return bad('당첨 기록을 찾을 수 없어요.');
+      w.claimed = !!req.v;
+      store.flush();
+      return ok;
+    }
+    // ---------------------------------------------------------------- 엔딩
+    case 'ending':
+      switch (req.cmd) {
+        case 'start': show.start(); break;
+        case 'next': show.next(); break;
+        case 'prev': show.prev(); break;
+        case 'pause': show.pause(true); break;
+        case 'resume': show.pause(false); break;
+        case 'replay': show.replay(); break;
+        case 'skip': show.skip(); break;
+        case 'end': show.end(); break;
+        default: return bad('알 수 없는 명령이에요.');
+      }
+      return ok;
+    case 'endingGo':
+      if (!ENDING_ORDER.includes(req.phase)) return bad('알 수 없는 장면이에요.');
+      if (show.ending.preview) show.end();
+      show.jump(req.phase);
+      return ok;
+    case 'endingPreview':
+      if (!ENDING_ORDER.includes(req.phase)) return bad('알 수 없는 장면이에요.');
+      if (show.ending.phase !== 'off' && !show.ending.preview) return bad('엔딩이 진행 중이에요.');
+      show.start(true, req.phase === 'soon' ? 'expo' : req.phase);
+      return ok;
+    case 'endingSet':
+      show.set(req);
+      return ok;
+    case 'schedule':
+      if (!Array.isArray(req.rows)) return bad('시간표를 확인해주세요.');
+      store.d.schedule = req.rows.slice(0, 20).map((r) => ({ time: sanitizeText(r?.time, 8) ?? '', title: sanitizeText(r?.title, 50) ?? '' })).filter((r) => r.title);
+      store.save();
+      sendEvent(true);
+      return ok;
+  }
+  return bad('알 수 없는 요청이에요.');
+}
+const score = (v: unknown): number | null => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
+function vrBadge(n: number) {
+  const id = playerOf(n);
+  if (id !== null && store.pass(n)?.acts.vr) plaza.patch(id, { vr: true });
+}
+
+function log(msg: string) {
+  console.log(`[${new Date().toLocaleTimeString('ko-KR', { hour12: false, timeZone: 'Asia/Seoul' })}] ${msg}`);
+}
+
+void PRIZE_BY_RANK;
 httpServer.listen(PORT, () => {
-  console.log('');
-  console.log('  짝선짝후 아지트 서버가 시작됐어요!');
-  console.log(`  - 이 컴퓨터: http://localhost:${PORT}${IS_PROD ? '' : '  (개발 모드 화면은 http://localhost:5173)'}`);
+  console.log('\n  LEVEL CLEAR! 서버가 시작됐어요');
+  console.log(`  - 이 컴퓨터: http://localhost:${PORT}${IS_PROD ? '' : '  (개발 화면은 http://localhost:5173)'}`);
   if (IS_PROD) for (const u of lanUrls(PORT)) console.log(`  - 같은 Wi-Fi: ${u}`);
   if (PUBLIC_URL) console.log(`  - 공개 주소: ${PUBLIC_URL}`);
-  // 실제 비밀번호는 로그에 출력하지 않음 (임시 개발용 비밀번호만 표시)
-  if (ADMIN_SOURCE === 'hash') console.log('  - 운영자 페이지: /admin (ADMIN_PASSWORD_HASH 환경변수로 확인)');
-  else if (ADMIN_SOURCE === 'env') console.log('  - 운영자 페이지: /admin (ADMIN_PASSWORD 환경변수의 비밀번호)');
-  else console.log(`  - 운영자 페이지: /admin  임시 비밀번호: ${TEMP_PW}  (재시작하면 바뀜 — ADMIN_PASSWORD 를 설정하세요)`);
-  console.log('');
+  console.log(TEMP_PW ? `  - 관리자: /admin  임시 비밀번호: ${TEMP_PW}  (재시작하면 바뀜 — ADMIN_PASSWORD 를 설정하세요)\n` : '  - 관리자: /admin (환경변수의 비밀번호)\n');
 });
+
+// 한 요청의 예외로 서버 전체가 내려가지 않게
+process.on('uncaughtException', (e) => console.error('[예외]', e));
+process.on('unhandledRejection', (e) => console.error('[예외]', e));
 
 function shutdown() {
   plaza.stop();
-  board.flush();
-  settings.flush();
-  prizes.flush();
-  eggs.flush();
+  rooms.stop();
+  show.stop();
+  store.flush();
   io.close();
   httpServer.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();

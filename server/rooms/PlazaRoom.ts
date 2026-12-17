@@ -1,79 +1,25 @@
-import { CAMPFIRE_R, EAT_MS, SEAT_RANGE, SLIDE_MS } from '../../shared/constants';
-import { SWING, SWING_OMEGA, swingAmp, swingAngle, swingSeatOffset, type SwingState } from '../../shared/playground';
-import { nearSpot, nearSpringEdge, randomSpawn, WORLD, type Seat } from '../../shared/map';
-import { HS_IDLE, type HsState, type StageState } from '../../shared/events';
-import type { RaidState } from '../../shared/raid';
-import type {
-  ActRequest,
-  ActResult,
-  ChatChannel,
-  ChatMessage,
-  DisplaySettings,
-  PlayerInfo,
-  RoomSnapshot,
-  ServerToClientEvents,
-} from '../../shared/protocol';
-import {
-  EMOTES,
-  FIRE_QUESTIONS,
-  INTERACTION_DEF,
-  INTERACTIONS,
-  POSES,
-  type EmoteId,
-  type InteractionId,
-  type PoseId,
-} from '../../shared/social';
+import { CAMPFIRE_R, EAT_MS, SEAT_RANGE } from '../../shared/constants';
+import { nearSpringEdge, randomSpawn, WORLD, type Seat } from '../../shared/map';
+import type { ActRequest, ActResult, ChatChannel, ChatMessage, FoodId, PlayerInfo, RoomSnapshot, ServerToClientEvents } from '../../shared/protocol';
+import { EMOTES, FIRE_QUESTIONS, INTERACTION_DEF, INTERACTIONS, POSES, type EmoteId, type InteractionId, type PoseId } from '../../shared/social';
 import { Room, type IO } from './Room';
 
 export interface PlazaHooks {
   /** 특정 참가자의 소켓에만 보내기 */
   emitTo<E extends keyof ServerToClientEvents>(playerId: number, ev: E, ...args: Parameters<ServerToClientEvents[E]>): void;
   isMuted(playerId: number): boolean;
-  display(): DisplaySettings;
-  teamNames(): string[];
-  /** 무대 화면·레이드 상태 (스냅숏용) */
-  stage(): StageState;
-  raid(): RaidState;
-  /** 이스터에그용 행동 기록 (서버가 승인한 행동만) */
-  stat(playerId: number, key: StatKey, n?: number): void;
+  /** 엔딩 연출 중이라 모두 제자리 */
+  frozen(): boolean;
+  /** 선물 수락: 실제로 옮겼으면 true */
+  gift(from: number, to: number, food: FoodId): boolean;
+  /** 손에 든 음식을 가방으로 되돌림 */
+  stow(playerId: number, food: FoodId): void;
 }
-
-export type StatKey = 'swing' | 'sumung' | 'dance' | 'prank' | 'secret';
-
-/** 행사 이벤트(숨바꼭질 등)가 광장 규칙을 잠시 바꿀 때 쓰는 연결점 */
-export interface PlazaRules {
-  /** 이동 금지 (블라인드·발견 연출·수색 중 운영자) */
-  moveBlocked(id: number): boolean;
-  /** 위치를 방송하지 않을 참가자 */
-  hiddenId(): number | null;
-  /** 보는 사람에 따라 참가자 정보 가리기 */
-  mask(p: PlayerInfo, viewerId: number | null): PlayerInfo;
-  /** 음식·좌석·놀이기구 등 상호작용 금지 사유 */
-  actBlock(id: number): string | null;
-  /** 채팅·이모티콘·포즈 금지 사유 */
-  socialBlock(id: number): string | null;
-  /** 이 사람을 대상으로 한 상호작용 금지 사유 */
-  targetBlock(target: number): string | null;
-  state(): HsState;
-}
-
-const OPEN_RULES: PlazaRules = {
-  moveBlocked: () => false,
-  hiddenId: () => null,
-  mask: (p) => p,
-  actBlock: () => null,
-  socialBlock: () => null,
-  targetBlock: () => null,
-  state: () => HS_IDLE,
-};
-
-/** 그네를 이만큼 이상 타고 내려야 '탑승 완료' */
-const SWING_RIDE_MS = 2500;
-const DANCE_STAT_GAP = 1500;
 
 interface Req {
   id: number;
-  kind: 'dance' | 'follow';
+  kind: 'dance' | 'follow' | 'gift';
+  food?: FoodId;
   from: number;
   to: number;
   timer: NodeJS.Timeout;
@@ -82,25 +28,20 @@ interface Req {
 const SEAT_BY_ID = new Map(WORLD.seats.map((s) => [s.id, s]));
 
 /**
- * 메인 광장. 공용 맵 데이터로 충돌을 검사하고, 푸드트럭·온천·좌석·놀이기구,
- * 채팅(일반/모닥불/벤치), 이모티콘·포즈, 플레이어 상호작용을 서버에서 판정합니다.
+ * 겨울 마을. 공용 맵 데이터로 충돌을 검사하고, 음식·온천·좌석,
+ * 채팅(일반/모닥불/벤치/테이블), 이모티콘·포즈, 플레이어 상호작용을 서버에서 판정합니다.
  */
 export class PlazaRoom extends Room {
   /** 좌석 id → 앉은 참가자 */
   private seats = new Map<string, number>();
-  /** 그네 진자 상태 (빈 그네도 서서히 멈출 때까지 유지) */
-  private swingSt = new Map<string, SwingState>();
-  private sliding = new Map<number, NodeJS.Timeout>();
+  /** 테이블 위에 올려둔 음식 (좌석 id → 음식) */
+  private table = new Map<string, { food: FoodId; at: number }>();
   private cooldown = new Map<string, number>();
   private reqs = new Map<number, Req>();
   private nextReq = 1;
   private fireQ = FIRE_QUESTIONS[0];
   private fireQAt = 0;
-  /** 그네 탑승 시작 시각 (탑승 완료 횟수 집계) */
-  private swingSitAt = new Map<number, number>();
-  private lastDanceStat = new Map<number, number>();
   hooks!: PlazaHooks;
-  rules: PlazaRules = OPEN_RULES;
 
   constructor(io: IO) {
     super('plaza', io);
@@ -118,60 +59,70 @@ export class PlazaRoom extends Room {
     return (bath ? WORLD.bathGrid : WORLD.collision).canStand(x, y);
   }
 
-  protected override locked(id: number) {
-    return this.sliding.has(id);
-  }
-
   protected override moveBlocked(id: number) {
-    return this.rules.moveBlocked(id);
-  }
-
-  protected override hiddenId() {
-    return this.rules.hiddenId();
-  }
-
-  protected override maskFor(p: PlayerInfo, viewerId: number | null) {
-    return this.rules.mask(p, viewerId);
+    return this.hooks.frozen() || !!this.get(id)?.game;
   }
 
   protected override extraSnapshot(): Omit<RoomSnapshot, 'roomId' | 'serverTime' | 'players'> {
-    return {
-      swings: Object.fromEntries(this.swingSt),
-      display: this.hooks.display(),
-      teamNames: this.hooks.teamNames(),
-      hs: this.rules.state(),
-      stage: this.hooks.stage(),
-      raid: this.hooks.raid(),
-    };
+    return { tableFood: this.tableFood() };
   }
 
-  /** 숨바꼭질 수색 시작: 일반 참가자의 좌석·온천·따라가기 등을 풀고 지정 위치로 */
-  resetForEvent(id: number, to: { x: number; y: number }) {
+  /** 특정 위치로 옮김 (엔딩 집합) */
+  moveTo(id: number, to: { x: number; y: number }) {
     const p = this.get(id);
     if (!p) return;
     this.releaseAll(id);
     this.patch(id, { x: to.x, y: to.y, bath: false, seat: null, followId: null });
   }
 
-  /** 숨기 시작 전 운영자 정리 (좌석·온천에서 나옴) */
-  freeHost(id: number) {
+  /** 게임 방 입장·복귀 */
+  setGame(id: number, game: PlayerInfo['game']) {
     const p = this.get(id);
     if (!p) return;
-    this.releaseAll(id);
-    if (p.bath) {
-      const land = WORLD.collision.nearest(p.x, p.y, 96) ?? randomSpawn();
-      this.patch(id, { bath: false, x: land.x, y: land.y });
-    }
+    if (game) this.releaseAll(id);
+    this.patch(id, game ? { game, bath: false, ...(p.bath ? this.landNear(p) : {}) } : { game: null });
+  }
+  private landNear(p: PlayerInfo) {
+    return WORLD.collision.nearest(p.x, p.y, 96) ?? randomSpawn();
   }
 
-  /** 서버 위치를 직접 정함 (운영자 숨은 위치 확정 등) */
-  place(id: number, x: number, y: number) {
-    this.patch(id, { x, y });
-  }
+  // ---------------------------------------------------------------- 테이블 위 음식
 
-  /** 모두에게 포즈 연출 */
-  broadcastPose(id: number, kind: PoseId) {
-    if (this.has(id)) this.io.to(this.channel).emit('pose', id, kind, Date.now());
+  tableFood(): Record<string, FoodId> {
+    return Object.fromEntries([...this.table].map(([k, v]) => [k, v.food]));
+  }
+  private sendTable() {
+    this.io.to(this.channel).emit('tf', this.tableFood());
+  }
+  placeFood(id: number): ActResult {
+    const p = this.get(id);
+    const seat = this.seatOf(id);
+    if (!p?.food || p.eating) return { ok: false, reason: '손에 든 음식이 없어요.' };
+    if (seat?.kind !== 'table') return { ok: false, reason: '테이블에 앉아야 올려둘 수 있어요.' };
+    if (this.table.has(seat.id)) return { ok: false, reason: '이미 음식이 놓여 있어요.' };
+    this.table.set(seat.id, { food: p.food, at: Date.now() });
+    this.patch(id, { food: null });
+    this.sendTable();
+    return { ok: true };
+  }
+  /** 같은 테이블에 앉은 사람은 누구나 집을 수 있음 */
+  takeFood(id: number, seatId: string): ActResult {
+    const p = this.get(id);
+    const seat = this.seatOf(id);
+    const item = this.table.get(seatId);
+    if (!p || !item) return { ok: false, reason: '음식이 없어요.' };
+    if (p.food) return { ok: false, reason: '손에 든 음식을 먼저 먹거나 넣어주세요.' };
+    if (seat?.group !== seatId.split('-')[0]) return { ok: false, reason: '같은 테이블에 앉아야 집을 수 있어요.' };
+    this.table.delete(seatId);
+    this.patch(id, { food: item.food });
+    this.sendTable();
+    return { ok: true };
+  }
+  /** 오래된 음식 정리 (1분마다 호출) */
+  cleanTable() {
+    let n = 0;
+    for (const [k, v] of this.table) if (Date.now() - v.at > 10 * 60_000) n += Number(this.table.delete(k));
+    if (n) this.sendTable();
   }
 
   /** 퇴장·연결 끊김 시 좌석·따라가기·요청 정리 */
@@ -179,13 +130,6 @@ export class PlazaRoom extends Room {
     const p = this.get(id);
     if (!p) return;
     if (p.seat) this.leaveSeat(id, false);
-    const sl = this.sliding.get(id);
-    if (sl) {
-      clearTimeout(sl);
-      this.sliding.delete(id);
-      const e = WORLD.slide.exit;
-      this.patch(id, { x: e.x, y: e.y });
-    }
     if (p.followId !== null) this.patch(id, { followId: null });
     for (const other of this.all()) if (other.followId === id) this.patch(other.id, { followId: null });
     for (const r of [...this.reqs.values()]) if (r.from === id || r.to === id) this.dropReq(r.id);
@@ -193,6 +137,8 @@ export class PlazaRoom extends Room {
 
   override removePlayer(id: number, reason: 'left' | 'timeout') {
     this.releaseAll(id);
+    const p = this.get(id);
+    if (p?.food && !p.eating) this.hooks.stow(id, p.food);
     super.removePlayer(id, reason);
   }
 
@@ -209,26 +155,10 @@ export class PlazaRoom extends Room {
   act(id: number, req: ActRequest): ActResult {
     const p = this.get(id);
     if (!p) return { ok: false, reason: '아지트에 입장한 뒤 이용할 수 있어요.' };
-    const busy = () => (p.seat ? '먼저 일어나 주세요.' : this.sliding.has(id) ? '미끄럼틀을 타는 중이에요.' : null);
-    const blocked = this.rules.actBlock(id);
-    if (blocked && !(req.t === 'stand' && !p.seat)) return { ok: false, reason: blocked };
+    const busy = () => (p.seat ? '먼저 일어나 주세요.' : null);
+    if (this.hooks.frozen() || p.game) return { ok: false, reason: '지금은 할 수 없어요.' };
 
     switch (req.t) {
-      case 'secret': {
-        if (!nearSpot(WORLD.spots.secret, p.x, p.y)) return { ok: false, reason: '조금 더 가까이 가주세요.' };
-        if (!this.cool(id, 'secret', 1500)) return { ok: true };
-        this.io.to(this.channel).emit('emote', id, 'star');
-        this.hooks.stat(id, 'secret');
-        return { ok: true };
-      }
-      case 'food': {
-        if (p.bath) return { ok: false, reason: '온천에서 나온 뒤 주문해주세요.' };
-        if (p.eating) return { ok: false, reason: '지금 먹는 중이에요.' };
-        if (p.food) return { ok: false, reason: '한 번에 하나만 들 수 있어요. 먼저 먹어주세요!' };
-        if (!nearSpot(WORLD.spots.foodtruck, p.x, p.y)) return { ok: false, reason: '푸드트럭 가까이에서 주문할 수 있어요.' };
-        this.patch(id, { food: req.food });
-        return { ok: true };
-      }
       case 'eat': {
         if (!p.food) return { ok: false, reason: '들고 있는 음식이 없어요.' };
         if (p.eating) return { ok: true };
@@ -241,7 +171,6 @@ export class PlazaRoom extends Room {
           rec.timers = rec.timers.filter((x) => x !== t);
           if (this.players.get(id) === rec) {
             this.patch(id, { food: null, eating: false });
-            if (food === 'sumung') this.hooks.stat(id, 'sumung');
           }
         }, EAT_MS);
         rec.timers.push(t);
@@ -275,14 +204,6 @@ export class PlazaRoom extends Room {
         if (this.seats.has(seat.id)) return { ok: false, reason: '누가 이미 앉아 있어요.' };
         this.seats.set(seat.id, id);
         this.patch(id, { seat: seat.id, x: seat.x, y: seat.y, followId: null });
-        if (seat.kind === 'swing') {
-          // 탑승: 지금 흔들리던 그네를 이어받아 살짝 구르기 시작
-          const now = Date.now();
-          this.swingSitAt.set(id, now);
-          const prev = this.swingSt.get(seat.id);
-          const cur = swingAmp(prev, now, false);
-          this.setSwing(seat.id, { amp: Math.max(cur, SWING.ridingMin), at: now, epoch: prev && cur > 0.02 ? prev.epoch : now });
-        }
         return { ok: true };
       }
       case 'stand': {
@@ -290,67 +211,7 @@ export class PlazaRoom extends Room {
         this.leaveSeat(id, true);
         return { ok: true };
       }
-      case 'slide': {
-        const b = busy();
-        if (b) return { ok: false, reason: b };
-        if (p.bath || p.eating) return { ok: false, reason: '지금은 탈 수 없어요.' };
-        const sl = WORLD.slide;
-        if (Math.hypot(p.x - sl.enter.x, p.y - sl.enter.y) > SEAT_RANGE + 6) return { ok: false, reason: '미끄럼틀 계단 앞으로 가주세요.' };
-        const at = Date.now();
-        this.patch(id, { followId: null, x: sl.enter.x, y: sl.enter.y });
-        this.io.to(this.channel).emit('fx', { kind: 'slide', from: id, at });
-        this.sliding.set(
-          id,
-          setTimeout(() => {
-            this.sliding.delete(id);
-            if (this.has(id)) this.patch(id, { x: sl.exit.x, y: sl.exit.y });
-          }, SLIDE_MS),
-        );
-        return { ok: true };
-      }
-      case 'push': {
-        const seat = SEAT_BY_ID.get(req.seat);
-        if (!seat || seat.kind !== 'swing') return { ok: false, reason: '그네가 아니에요.' };
-        const riderId = this.seats.get(seat.id);
-        if (riderId === undefined || riderId === id) return { ok: false, reason: '밀어줄 사람이 없어요.' };
-        const rider = this.get(riderId)!;
-        if (rider.noPrank) return { ok: false, reason: `${rider.nickname} 님은 밀기를 허용하지 않았어요.` };
-        if (p.seat || p.bath) return { ok: false, reason: '지금은 밀 수 없어요.' };
-        if (Math.hypot(p.x - seat.x, p.y - seat.y) > 46) return { ok: false, reason: '그네 가까이 가주세요.' };
-        if (!this.cool(id, 'push', 650)) return { ok: false, reason: '천천히 밀어주세요!' };
-        const now = Date.now();
-        const st = this.swingSt.get(seat.id);
-        const cur = swingAmp(st, now, true);
-        // 밀어주는 사람은 그네 뒤(위쪽)로 이동해 미는 자세
-        const behind = WORLD.collision.nearest(seat.x, seat.y - 13, 10) ?? { x: p.x, y: p.y };
-        this.patch(id, { x: behind.x, y: behind.y, followId: null });
-        this.io.to(this.channel).emit('pose', id, 'push', now);
-        if (cur >= SWING.launchAt) {
-          // 퐁! — 지금 좌석이 있는 화면 위치에서 포물선으로 튀어나와 앞쪽에 착지
-          const off = swingSeatOffset(swingAngle(st, now, true));
-          this.seats.delete(seat.id);
-          this.endSwingRide(riderId);
-          this.hooks.stat(id, 'prank');
-          const land =
-            WORLD.collision.nearest(seat.x + (Math.random() * 24 - 12), seat.y + 46, 40) ??
-            WORLD.collision.nearest(seat.x, seat.y + 20, 80) ??
-            randomSpawn();
-          this.patch(riderId, { seat: null, x: land.x, y: land.y });
-          this.io.to(this.channel).emit('fx', { kind: 'launch', from: id, to: riderId, x: seat.x, y: seat.y + off.dy, at: now });
-          // 빈 그네는 그대로 흔들리다 서서히 멈춤
-          this.setSwing(seat.id, { amp: Math.min(SWING.max, cur + 0.1), at: now, epoch: st?.epoch ?? now });
-        } else {
-          // 뒤쪽 끝에서 앞으로 밀려 나가도록 위상을 맞추고 진폭 증가
-          this.setSwing(seat.id, { amp: Math.min(SWING.max, cur + SWING.pushBoost), at: now, epoch: now + Math.PI / 2 / SWING_OMEGA });
-        }
-        return { ok: true };
-      }
     }
-  }
-
-  private setSwing(seatId: string, st: SwingState) {
-    this.swingSt.set(seatId, st);
-    this.io.to(this.channel).emit('swing', seatId, st);
   }
 
   private leaveSeat(id: number, broadcast: boolean) {
@@ -358,26 +219,11 @@ export class PlazaRoom extends Room {
     if (!p?.seat) return;
     const seat = SEAT_BY_ID.get(p.seat);
     this.seats.delete(p.seat);
-    if (seat?.kind === 'swing') this.endSwingRide(id);
     // 테이블 안쪽(뒤 벤치) 자리는 테이블 뒤쪽으로 일어남
     const up = seat?.kind === 'table' && seat.dir === 0;
     const land = seat ? WORLD.collision.nearest(seat.x, up ? seat.y - 16 : seat.y + 12, 80) ?? randomSpawn() : { x: p.x, y: p.y };
     void broadcast;
     this.patch(id, { seat: null, x: land.x, y: land.y });
-  }
-
-  /** 그네에서 내릴 때: 충분히 탔으면 '탑승 완료' 1회 */
-  private endSwingRide(id: number) {
-    const at = this.swingSitAt.get(id);
-    this.swingSitAt.delete(id);
-    if (at !== undefined && Date.now() - at >= SWING_RIDE_MS) this.hooks.stat(id, 'swing');
-  }
-
-  private danceStat(id: number) {
-    const now = Date.now();
-    if (now - (this.lastDanceStat.get(id) ?? 0) < DANCE_STAT_GAP) return;
-    this.lastDanceStat.set(id, now);
-    this.hooks.stat(id, 'dance');
   }
 
   seatOf(id: number): Seat | null {
@@ -417,8 +263,7 @@ export class PlazaRoom extends Room {
     const p = this.get(id);
     if (!p) return { ok: false, reason: '아지트에 입장한 뒤 이용할 수 있어요.' };
     if (this.hooks.isMuted(id)) return { ok: false, reason: '운영자가 채팅을 잠시 제한했어요.' };
-    const blocked = this.rules.socialBlock(id);
-    if (blocked) return { ok: false, reason: blocked };
+    if (p.game) return { ok: false, reason: '게임 중에는 게임 채팅을 써주세요.' };
     const now = Date.now();
     const recent = (this.chatWindow.get(id) ?? []).filter((t) => now - t < 10_000);
     if (recent.length && now - recent[recent.length - 1] < 600) return { ok: false, reason: '조금 천천히 보내주세요.' };
@@ -457,7 +302,7 @@ export class PlazaRoom extends Room {
 
   emote(id: number, kind: EmoteId) {
     if (!EMOTES.includes(kind) || !this.has(id)) return;
-    if (this.rules.socialBlock(id)) return;
+    if (this.get(id)!.game) return;
     if (!this.cool(id, 'emote', 500)) return;
     this.io.to(this.channel).emit('emote', id, kind);
   }
@@ -465,11 +310,9 @@ export class PlazaRoom extends Room {
   pose(id: number, kind: PoseId) {
     if (!(POSES as readonly string[]).includes(kind) || !this.has(id)) return;
     const p = this.get(id)!;
-    if (p.seat || p.bath || this.sliding.has(id)) return;
-    if (this.rules.socialBlock(id) || this.rules.moveBlocked(id)) return;
+    if (p.seat || p.bath || p.game) return;
     if (!this.cool(id, 'pose', 700)) return;
     this.io.to(this.channel).emit('pose', id, kind, Date.now());
-    if (kind === 'dance') this.danceStat(id);
   }
 
   // ---------------------------------------------------------------- 플레이어 대상 상호작용
@@ -479,8 +322,7 @@ export class PlazaRoom extends Room {
     const p = this.get(id);
     const t = this.get(target);
     if (!p || !t || id === target) return { ok: false, reason: '상대를 찾을 수 없어요.' };
-    const blocked = this.rules.socialBlock(id) ?? this.rules.actBlock(id) ?? this.rules.targetBlock(target);
-    if (blocked) return { ok: false, reason: blocked };
+    if (p.game || t.game) return { ok: false, reason: `${t.nickname} 님은 지금 게임 중이에요.` };
     if (t.status !== 'online') return { ok: false, reason: `${t.nickname} 님은 지금 연결이 끊겨 있어요.` };
     const def = INTERACTION_DEF[kind];
     if (Math.hypot(p.x - t.x, p.y - t.y) > def.range) return { ok: false, reason: '조금 더 가까이 가주세요.' };
@@ -503,7 +345,20 @@ export class PlazaRoom extends Room {
     }
     if (kind === 'greet') this.io.to(this.channel).emit('pose', id, 'wave', Date.now());
     this.io.to(this.channel).emit('fx', { kind, from: id, to: target, at: Date.now() });
-    if (def.prank) this.hooks.stat(id, 'prank');
+    return { ok: true };
+  }
+
+  /** 음식 선물 제안 (상대가 수락해야 전달) */
+  offerGift(id: number, target: number, food: FoodId): ActResult {
+    const p = this.get(id);
+    const t = this.get(target);
+    if (!p || !t || id === target || p.game || t.game) return { ok: false, reason: '지금은 선물할 수 없는 상대예요.' };
+    if (t.status !== 'online') return { ok: false, reason: `${t.nickname} 님은 지금 연결이 끊겨 있어요.` };
+    if (Math.hypot(p.x - t.x, p.y - t.y) > 130) return { ok: false, reason: '조금 더 가까이 가주세요.' };
+    if (!this.cool(id, 'gift', 2000)) return { ok: false, reason: '잠시 뒤에 다시 해보세요.' };
+    const reqId = this.nextReq++;
+    this.reqs.set(reqId, { id: reqId, kind: 'gift', food, from: id, to: target, timer: setTimeout(() => this.dropReq(reqId), 15_000) });
+    this.hooks.emitTo(target, 'req', { reqId, kind: 'gift', from: id, nickname: p.nickname, food });
     return { ok: true };
   }
 
@@ -522,15 +377,17 @@ export class PlazaRoom extends Room {
     const to = this.get(r.to);
     if (!from || !to) return;
     if (!accept) {
-      this.hooks.emitTo(r.from, 'info', `${to.nickname} 님이 ${r.kind === 'dance' ? '춤 신청' : '따라가기'}을 거절했어요.`);
+      this.hooks.emitTo(r.from, 'info', `${to.nickname} 님이 ${r.kind === 'dance' ? '춤 신청을' : r.kind === 'gift' ? '선물을' : '따라가기를'} 사양했어요.`);
+      return;
+    }
+    if (r.kind === 'gift') {
+      if (this.hooks.gift(r.from, r.to, r.food!)) this.io.to(this.channel).emit('fx', { kind: 'gift', from: r.from, to: r.to, at: Date.now() });
       return;
     }
     if (r.kind === 'dance') {
       const at = Date.now();
       this.io.to(this.channel).emit('pose', r.from, 'dance', at);
       this.io.to(this.channel).emit('pose', r.to, 'dance', at);
-      this.danceStat(r.from);
-      this.danceStat(r.to);
       return;
     }
     if (from.seat || from.bath) return;

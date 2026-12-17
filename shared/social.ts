@@ -1,42 +1,4 @@
-/** 팀 · 이모티콘 · 포즈 · 플레이어 상호작용 · 모닥불 질문 (클라이언트·서버 공용) */
-
-export interface TeamDef {
-  id: number;
-  key: string;
-  defaultName: string;
-  color: string;
-  dark: string;
-  symbol: 'star' | 'drop' | 'leaf' | 'sun' | 'moon' | 'heart';
-}
-
-export const TEAMS: TeamDef[] = [
-  { id: 0, key: 'red', defaultName: '레드팀', color: '#ff6b6b', dark: '#d44e4e', symbol: 'star' },
-  { id: 1, key: 'blue', defaultName: '블루팀', color: '#5aa3f0', dark: '#3c82cf', symbol: 'drop' },
-  { id: 2, key: 'green', defaultName: '그린팀', color: '#62c46a', dark: '#43a24c', symbol: 'leaf' },
-  { id: 3, key: 'yellow', defaultName: '옐로팀', color: '#ffcb3d', dark: '#e0a91c', symbol: 'sun' },
-  { id: 4, key: 'purple', defaultName: '퍼플팀', color: '#a98bf0', dark: '#8668d6', symbol: 'moon' },
-  { id: 5, key: 'pink', defaultName: '핑크팀', color: '#ff8fc0', dark: '#e66ea2', symbol: 'heart' },
-];
-export const TEAM_NONE = -1;
-
-/** 팀 심볼 7×7 픽셀 */
-export const TEAM_SYMBOL_ROWS: Record<TeamDef['symbol'], string[]> = {
-  star: ['...#...', '..###..', '#######', '.#####.', '..###..', '.##.##.', '.#...#.'],
-  drop: ['...#...', '..###..', '.#####.', '#######', '#######', '.#####.', '..###..'],
-  leaf: ['....###', '..#####', '.######', '.#####.', '.####..', '#.#....', '#......'],
-  sun: ['#..#..#', '.#####.', '.#####.', '#######', '.#####.', '.#####.', '#..#..#'],
-  moon: ['..###..', '.###...', '###....', '###....', '###....', '.###...', '..###..'],
-  heart: ['.##.##.', '#######', '#######', '#######', '.#####.', '..###..', '...#...'],
-};
-
-export function teamSvg(symbol: TeamDef['symbol'], color = 'currentColor') {
-  const rows = TEAM_SYMBOL_ROWS[symbol];
-  let rects = '';
-  rows.forEach((r, y) => {
-    for (let x = 0; x < r.length; x++) if (r[x] === '#') rects += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
-  });
-  return `<svg viewBox="0 0 7 7" fill="${color}" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
-}
+/** 이모티콘 · 포즈 · 플레이어 상호작용 · 모닥불 질문 (클라이언트·서버 공용) */
 
 export const EMOTES = ['heart', 'laugh', 'clap', 'angry', 'cry', 'question', 'panic', 'star'] as const;
 export type EmoteId = (typeof EMOTES)[number];
@@ -91,7 +53,7 @@ export const FIRE_QUESTIONS = [
   '이번 학기 가장 힘들었던 과제는?',
   '선배에게 궁금한 것은?',
   '학교생활하면서 가장 기억에 남는 일은?',
-  '우리 조가 함께 해보고 싶은 활동은?',
+  '친구들과 함께 해보고 싶은 활동은?',
   '요즘 가장 많이 쓰는 툴이나 프로그램은?',
   '학교 근처 최애 맛집은 어디?',
   '1학년 때의 나에게 해주고 싶은 말은?',

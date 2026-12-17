@@ -7,21 +7,19 @@ export interface Session {
   token: string;
   playerId: number;
   nickname: string;
-  /** 기기 키에서 만든 안정적인 사용자 식별자 (게시물 소유권·팀 배정 유지) */
+  /** 기기 키에서 만든 안정적인 사용자 식별자 (패스 연결 확인) */
   ownerKey: string;
   socketId: string | null;
   graceTimer: NodeJS.Timeout | null;
-  /** 운영자(관리자 인증) 참가자 — 재접속해도 유지 */
-  admin: boolean;
-  /** 운영자 로그인 토큰 (만료·로그아웃되면 권한도 사라짐) */
-  adminToken?: string;
+  /** 플레이어 패스 번호 */
+  no: number;
 }
 
 export class SessionStore {
   private byToken = new Map<string, Session>();
 
-  create(token: string, playerId: number, nickname: string, ownerKey: string): Session {
-    const s: Session = { token, playerId, nickname, ownerKey, socketId: null, graceTimer: null, admin: false };
+  create(token: string, playerId: number, nickname: string, ownerKey: string, no: number): Session {
+    const s: Session = { token, playerId, nickname, ownerKey, socketId: null, graceTimer: null, no };
     this.byToken.set(token, s);
     return s;
   }

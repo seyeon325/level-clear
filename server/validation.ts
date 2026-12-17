@@ -1,7 +1,6 @@
-import { COLOR_COUNT, GRADE_TEXT_MAX, LOOK_COUNT, NICK_MAX, NICK_MIN } from '../shared/constants';
+import { GRADE_TEXT_MAX, LOOK_COUNT, NICK_MAX, NICK_MIN } from '../shared/constants';
 import { WORLD } from '../shared/map';
-import { TEAMS } from '../shared/social';
-import { FOOD_IDS, type ActRequest, type Dir, type FoodId, type Grade, type MoveInput, type Profile } from '../shared/protocol';
+import type { ActRequest, Dir, Grade, MoveInput, Profile } from '../shared/protocol';
 
 /** 보이지 않는 제어문자·방향 제어문자 (줄바꿈 \n 은 허용) */
 const INVISIBLE = new RegExp('[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]', 'g');
@@ -20,19 +19,14 @@ export function sanitizeProfile(raw: unknown): Profile | { error: string } {
   const p = raw as Record<string, unknown>;
   const nickname = sanitizeNickname(p.nickname);
   if (!nickname) return { error: '닉네임을 입력해주세요.' };
-  const role = p.role === 'senior' || p.role === 'junior' ? p.role : null;
-  if (!role) return { error: '선배 / 후배를 선택해주세요.' };
   const look = Number(p.look);
   if (!Number.isInteger(look) || look < 0 || look >= LOOK_COUNT) return { error: '캐릭터를 선택해주세요.' };
-  // 이전 버전 클라이언트는 학년/색상을 보내지 않을 수 있음 → 기본값으로 호환
   const g = Number(p.grade);
-  const grade = (Number.isInteger(g) && g >= 0 && g <= 4 ? g : 0) as Grade;
-  const c = Number(p.color);
-  const color = Number.isInteger(c) && c >= 0 && c < COLOR_COUNT ? c : 0;
-  const gradeText = grade === 0 ? sanitizeText(p.gradeText, GRADE_TEXT_MAX) ?? '' : '';
-  const t = Number(p.team);
-  const team = TEAMS.some((x) => x.id === t) ? t : -1;
-  return { nickname, role, grade, gradeText, team, look, color };
+  if (!Number.isInteger(g) || g < 0 || g > 4) return { error: '학년을 골라주세요.' };
+  const pass = Number(p.pass);
+  if (!Number.isInteger(pass) || pass < 1 || pass > 9999) return { error: '플레이어 패스 번호를 입력해주세요.' };
+  const grade = g as Grade;
+  return { nickname, grade, gradeText: grade === 0 ? sanitizeText(p.gradeText, GRADE_TEXT_MAX) ?? '' : '', look, pass };
 }
 
 export function parseMove(raw: unknown): MoveInput | null {
@@ -48,16 +42,12 @@ export function parseAct(raw: unknown): ActRequest | null {
   const r = raw as Record<string, unknown>;
   if (r.t === 'eat') return { t: 'eat' };
   if (r.t === 'bath') return { t: 'bath', on: !!r.on };
-  if (r.t === 'food' && FOOD_IDS.includes(r.food as FoodId)) return { t: 'food', food: r.food as FoodId };
   if (r.t === 'stand') return { t: 'stand' };
-  if (r.t === 'slide') return { t: 'slide' };
-  if (r.t === 'secret') return { t: 'secret' };
-  if ((r.t === 'sit' || r.t === 'push') && typeof r.seat === 'string' && WORLD.seats.some((x) => x.id === r.seat))
-    return { t: r.t, seat: r.seat };
+  if (r.t === 'sit' && typeof r.seat === 'string' && WORLD.seats.some((x) => x.id === r.seat)) return { t: 'sit', seat: r.seat };
   return null;
 }
 
-/** 게시판 쪽지 정리 */
+/** 여러 줄 메시지 정리 */
 export function sanitizeNote(raw: unknown, max: number): string | null {
   if (typeof raw !== 'string') return null;
   const cleaned = raw
