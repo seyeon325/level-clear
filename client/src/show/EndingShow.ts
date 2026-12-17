@@ -260,16 +260,24 @@ export class EndingShow {
     const ox = TREE.x - BIG_TREE.w / 2;
     const oy = TREE.y - BIG_TREE.h;
     const total = this.store.endWishes.length;
-    const orn = p === 'gather' ? 0 : p === 'msgs' ? idx + (t > 700 ? 1 : 0) : Math.max(total, 14);
-    const lit = p === 'tree' ? Math.min(1, t / 6200) : p === 'fire' || p === 'title' ? 1 : 0.06;
-    if (lit > 0.1) {
-      const gr = g.createRadialGradient(TREE.x, TREE.y - 70, 8, TREE.x, TREE.y - 40, 190);
-      gr.addColorStop(0, `rgba(255,214,130,${0.34 * lit})`);
-      gr.addColorStop(1, 'rgba(255,214,130,0)');
-      g.fillStyle = gr;
-      g.fillRect(TREE.x - 200, TREE.y - 240, 400, 400);
+    const lit = p === 'tree' ? Math.min(1, t / 6200) : p === 'fire' || p === 'title' ? 1 : 0;
+    const orn = p === 'gather' ? 0 : p === 'msgs' ? idx + (t > 700 ? 1 : 0) : Math.max(total, Math.floor(lit * ORN.length));
+    // 점등 전에는 광장을 어둡게, 켜질수록 따뜻하게
+    g.fillStyle = `rgba(10,14,28,${0.44 - 0.2 * lit})`;
+    g.fillRect(cx - 2, cy - 2, vw + 4, vh + 4);
+    if (lit > 0) {
+      g.globalCompositeOperation = 'lighter';
+      for (const [r0, k, dy] of [[230, 0.34, 20], [110, 0.22, -60]] as const) {
+        const gr = g.createRadialGradient(TREE.x, TREE.y + dy, 4, TREE.x, TREE.y + dy, r0);
+        gr.addColorStop(0, `rgba(255,190,96,${k * lit * (0.94 + Math.sin(now / 420) * 0.06)})`);
+        gr.addColorStop(1, 'rgba(255,170,80,0)');
+        g.fillStyle = gr;
+        g.fillRect(TREE.x - r0, TREE.y + dy - r0, r0 * 2, r0 * 2);
+      }
+      g.globalCompositeOperation = 'source-over';
     }
     paintTreeLights(g, ox, oy, lit, Math.floor(now / 500));
+    this.garland(g, lit, now, oy);
     for (let i = 0; i < orn; i++) paintOrnament(g, i, ox, oy);
     if (p === 'msgs' && t < 1400) this.halo(g, idx, t, ox, oy);
     if (p === 'tree' && lit < 1 && now - this.upT > 260) {
@@ -323,6 +331,8 @@ export class EndingShow {
       this.nextFw = now + (p === 'fire' ? 620 : 2600) + Math.random() * 500;
       this.firework(cx + vw * (0.12 + Math.random() * 0.76), cy + vh * (0.08 + Math.random() * 0.24));
     }
+    this.party(g, p === 'fire', dt, now, cx, cy, vw, vh);
+    g.globalCompositeOperation = 'lighter';
     for (const s of this.sparks) {
       s.life -= dt;
       s.vy += s.g * dt;
@@ -333,6 +343,7 @@ export class EndingShow {
       g.fillStyle = s.c;
       g.fillRect(Math.round(s.x), Math.round(s.y), s.s, s.s);
     }
+    g.globalCompositeOperation = 'source-over';
     this.sparks = this.sparks.filter((s) => s.life > 0);
     g.globalAlpha = 0.9;
     g.fillStyle = '#ffffff';
@@ -377,15 +388,92 @@ export class EndingShow {
   private firework(x: number, y: number) {
     sfx('fw.boom', { vol: 0.5 + Math.random() * 0.4 });
     const c = FW[Math.floor(Math.random() * FW.length)];
-    const n = 46;
-    const pow = 46 + Math.random() * 30;
+    const n = 84;
+    const pow = 74 + Math.random() * 46;
+    // 터지는 순간의 빛 (번쩍임 없이 은은하게)
+    for (let i = 0; i < 10; i++) this.sparks.push({ x, y, vx: (Math.random() - 0.5) * 20, vy: (Math.random() - 0.5) * 20, life: 0.4, max: 0.4, c: '#fff3cf', g: 0, s: 3 });
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 6.283;
-      const r = i % 2 ? pow : pow * 0.6;
+      const r = i % 3 === 0 ? pow * 0.45 : i % 3 === 1 ? pow * 0.75 : pow;
       const life = 1.2 + Math.random() * 0.7;
-      this.sparks.push({ x, y, vx: Math.cos(a) * r, vy: Math.sin(a) * r, life, max: life, c: i % 5 ? c : '#fff3cf', g: 26, s: i % 3 ? 1 : 2 });
+      this.sparks.push({ x, y, vx: Math.cos(a) * r, vy: Math.sin(a) * r, life, max: life, c: i % 5 ? c : '#fff3cf', g: 26, s: i % 3 ? 2 : 3 });
     }
-    if (this.sparks.length > 700) this.sparks.splice(0, this.sparks.length - 700);
+    if (this.sparks.length > 1400) this.sparks.splice(0, this.sparks.length - 1400);
+  }
+  /** 전구 줄: 아래에서 위로 켜지고 천천히 반짝임 */
+  private bulbs: { x: number; y: number; c: number; p: number }[] = [];
+  private garland(g: G, lit: number, now: number, oy: number) {
+    if (lit <= 0) return;
+    if (!this.bulbs.length) {
+      for (let row = 0; row < 9; row++) {
+        const y = oy + 142 - row * 14;
+        const half = (y - oy - 6) * 0.36;
+        const n = Math.max(2, Math.round(half / 3.6));
+        for (let i = 0; i <= n; i++) {
+          const k = (i / n) * 2 - 1;
+          this.bulbs.push({ x: TREE.x + k * half, y: y + (1 - k * k) * 7 - (row % 2 ? k : -k) * 3, c: (i + row) % 5, p: i * 1.3 + row * 2.1 });
+        }
+      }
+      const c = document.createElement('canvas');
+      c.width = c.height = 24;
+      const q = c.getContext('2d')!;
+      const gr = q.createRadialGradient(12, 12, 0, 12, 12, 12);
+      gr.addColorStop(0, 'rgba(255,214,130,0.95)');
+      gr.addColorStop(0.3, 'rgba(255,190,96,0.4)');
+      gr.addColorStop(1, 'rgba(255,170,80,0)');
+      q.fillStyle = gr;
+      q.fillRect(0, 0, 24, 24);
+      this.glow = c;
+    }
+    const top = oy + 156 - lit * 140;
+    const COL = ['#fff0c0', '#ffd98a', '#ff9a84', '#fff0c0', '#a9d8ff'];
+    g.globalCompositeOperation = 'lighter';
+    for (const b of this.bulbs) {
+      if (b.y < top) continue;
+      g.globalAlpha = 0.55 + Math.sin(now / 380 + b.p) * 0.3;
+      g.drawImage(this.glow!, b.x - 7, b.y - 7, 14, 14);
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    for (const b of this.bulbs) {
+      if (b.y < top) continue;
+      g.fillStyle = COL[b.c];
+      g.fillRect(Math.round(b.x) - 1, Math.round(b.y) - 1, 2, 2);
+    }
+  }
+  private glow: HTMLCanvasElement | null = null;
+  private paper: { x: number; y: number; v: number; p: number; c: string }[] = [];
+  private loons: { x: number; y: number; v: number; c: string; d: string }[] = [];
+  /** 색종이와 풍선 */
+  private party(g: G, on: boolean, dt: number, now: number, cx: number, cy: number, vw: number, vh: number) {
+    if (on && this.paper.length < 130) for (let i = 0; i < 3; i++) this.paper.push({ x: cx + Math.random() * vw, y: cy - 4 - Math.random() * 30, v: 24 + Math.random() * 26, p: Math.random() * 6, c: FW[Math.floor(Math.random() * FW.length)] });
+    if (on && this.loons.length < 12 && Math.random() < dt * 4) {
+      const [c, d] = [['#d4695c', '#9c443c'], ['#f2d08e', '#b98a48'], ['#7d9fc0', '#4f6f92'], ['#93c79f', '#5d8f6b']][Math.floor(Math.random() * 4)];
+      const left = Math.random() < 0.5;
+      this.loons.push({ x: cx + vw * (left ? Math.random() * 0.26 : 0.74 + Math.random() * 0.26), y: cy + vh + 20, v: 22 + Math.random() * 16, c, d });
+    }
+    for (const b of this.loons) {
+      b.y -= b.v * dt;
+      const x = Math.round(b.x + Math.sin(now / 900 + b.v) * 5);
+      const y = Math.round(b.y);
+      g.fillStyle = b.d;
+      g.fillRect(x - 5, y - 6, 10, 10);
+      g.fillRect(x - 4, y - 8, 8, 14);
+      g.fillStyle = b.c;
+      g.fillRect(x - 4, y - 7, 7, 10);
+      g.fillStyle = '#fff6e0';
+      g.fillRect(x - 3, y - 5, 2, 3);
+      g.fillStyle = 'rgba(240,230,210,0.6)';
+      g.fillRect(x, y + 6, 1, 12);
+    }
+    this.loons = this.loons.filter((b) => b.y > cy - 30);
+    for (const q of this.paper) {
+      q.y += q.v * dt;
+      g.fillStyle = q.c;
+      const w = Math.abs(Math.sin(now / 160 + q.p)) * 3;
+      g.fillRect(q.x + Math.sin(now / 500 + q.p) * 6, q.y, Math.max(1, w), 2);
+    }
+    this.paper = this.paper.filter((q) => q.y < cy + vh + 5);
   }
   destroy() {
     cancelAnimationFrame(this.raf);

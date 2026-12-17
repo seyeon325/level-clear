@@ -37,8 +37,13 @@ export async function runPlayer(root: HTMLElement, splash: HTMLElement, forceLit
     const r = await net.resume(Storage.token);
     if (r.ok) res = r;
     else {
-      Storage.token = null;
-      if (r.code !== 'expired') reason = r.reason;
+      // 서버가 다시 켜진 경우: 저장된 정보로 조용히 재입장
+      const again = r.code === 'expired' && Storage.profile ? await net.join(Storage.profile) : r;
+      if (again.ok) res = again;
+      else {
+        Storage.token = null;
+        if (again.code !== 'expired') reason = again.reason;
+      }
     }
   }
   splash.remove();

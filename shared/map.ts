@@ -171,7 +171,7 @@ function buildMap(): WorldMap {
     [px(29), px(18)], [px(43), px(18)], [px(29), px(27) + 2], [px(43), px(27) + 2], [px(33), px(28) + 4], [px(39), px(28) + 4],
   ])
     add({ kind: 'bench', x, y, foot: [24, 6] });
-  add({ kind: 'infoBoard', x: px(30), y: px(24) + 4, foot: [34, 6] });
+  add({ kind: 'infoBoard', x: px(28), y: px(24) + 4, foot: [34, 6] });
   add({ kind: 'snowman', x: px(44) + 4, y: px(24) + 8, foot: [14, 6] });
 
   // 푸드코트
@@ -289,7 +289,7 @@ function buildMap(): WorldMap {
     { id: 'tree', name: '위시 트리', en: 'WISH TREE', desc: '4학년 선배님들께 축하 메시지를 남겨요.', action: 'tree', button: '축하 메시지 남기기', x: TREE.x, y: TREE.y + 4, r: 58 },
     { id: 'expo', name: '졸업전시 애프터 갤러리', en: 'AFTER GALLERY', desc: '2026 졸업전시 《가위, 바위, 보》. 작품을 걸어 다니며 보고 방명록을 남겨요.', action: 'expo', button: '전시장 들어가기', x: px(36), y: px(12) + 6, r: 44 },
     { id: 'rps', name: '가위바위보 테이블', en: 'ROCK PAPER SCISSORS', desc: GAME_BY_ID.rps.desc, action: 'room', game: 'rps', button: '가위바위보 방 보기', x: px(31), y: px(15) - 4, r: 30 },
-    { id: 'info', name: '행사 안내판', en: 'INFORMATION', desc: '오늘의 시간표와 마을 안내를 볼 수 있어요.', action: 'info', button: '안내판 보기', x: px(30), y: px(24) + 12, r: 28 },
+    { id: 'info', name: '행사 안내판', en: 'INFORMATION', desc: '오늘의 시간표와 마을 안내를 볼 수 있어요.', action: 'info', button: '안내판 보기', x: px(28), y: px(24) + 12, r: 28 },
     { id: 'truck', name: '푸드코트', en: 'FOOD COURT', desc: '코인으로 겨울 간식을 사서 먹거나 선물해요.', action: 'food', button: '메뉴 보기', x: px(11) + 8, y: px(7) + 14, r: 46 },
     { id: 'stallBun', name: '푸드코트', en: 'FOOD COURT', desc: '따끈한 붕어빵과 수뭉이빵', action: 'food', button: '메뉴 보기', x: px(5) + 4, y: px(7) + 12, r: 32 },
     { id: 'stallSoup', name: '푸드코트', en: 'FOOD COURT', desc: '어묵과 라면', action: 'food', button: '메뉴 보기', x: px(17) + 12, y: px(7) + 12, r: 32 },

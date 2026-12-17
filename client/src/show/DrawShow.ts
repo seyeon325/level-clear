@@ -98,6 +98,7 @@ export class DrawShow {
         }
         break;
       case 'list':
+        this.bits = [];
         fill(this.body, h('div', { class: 'dr-list' }, h('h1', {}, '당첨자'), h('ul', {}, ...[...d.winners].sort((a, b) => a.rank - b.rank || a.at - b.at).map((w) => h('li', { class: `r${w.rank}` }, h('b', {}, `${w.rank}등`), h('span', {}, `No.${no3(w.no)}`), h('strong', {}, w.nickname), h('em', {}, PRIZE_BY_RANK[w.rank].name)))), d.winners.length ? null : h('p', { class: 'dr-note' }, '아직 당첨자가 없어요.')));
         break;
     }

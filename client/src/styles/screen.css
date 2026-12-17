@@ -124,7 +124,7 @@
 .sc-side h2 {
   padding: calc(var(--s) * 22) calc(var(--s) * 30);
   margin: 4px 4px calc(var(--s) * 22);
-  font: 400 calc(var(--s) * 36) / 1.4 var(--pixel-b);
+  font: 400 calc(var(--s) * 32) / 1.4 var(--pixel-b);
   color: var(--light-l);
   background: var(--night);
   box-shadow: var(--edge);
@@ -279,13 +279,13 @@
   width: 74%;
 }
 .sc-sched ul {
-  margin-top: calc(var(--s) * 30);
+  margin-top: calc(var(--s) * 16);
 }
 .sc-sched li {
   display: flex;
   gap: calc(var(--s) * 60);
-  padding: calc(var(--s) * 15) calc(var(--s) * 26);
-  font: 600 calc(var(--s) * 40) / 1.4 var(--body);
+  padding: calc(var(--s) * 10) calc(var(--s) * 26);
+  font: 600 calc(var(--s) * 36) / 1.4 var(--body);
 }
 .sc-sched li b {
   font: 400 calc(var(--s) * 38) / 1.45 var(--pixel);
@@ -307,7 +307,7 @@
   left: 50%;
   top: calc(var(--s) * 50);
   transform: translateX(-50%);
-  z-index: 90;
+  z-index: 85;
   max-width: 80%;
   padding: calc(var(--s) * 28) calc(var(--s) * 60);
   font: 700 calc(var(--s) * 48) / 1.45 var(--body);
