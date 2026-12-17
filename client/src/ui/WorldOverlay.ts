@@ -7,8 +7,6 @@ import type { Zone } from '../../../shared/map';
 import type { PlayerInfo } from '../../../shared/protocol';
 import { LOOKS } from '../game/art/characters';
 import { ICON } from './dom';
-import { TEAMS, teamSvg } from '../../../shared/social';
-import { EGG_BY_ID } from '../../../shared/events';
 
 interface Plate {
   el: HTMLDivElement;
@@ -73,41 +71,22 @@ export class WorldOverlay {
     const ico = document.createElement('i');
     ico.innerHTML = info.role === 'senior' ? ICON.crown : ICON.sprout;
     badge.append(ico, gradeLabel(info.grade, info.gradeText));
-    const team = TEAMS[info.team];
-    if (team) {
-      const t = document.createElement('span');
-      t.className = 'plate-team';
-      t.style.setProperty('--tc', team.color);
-      t.innerHTML = teamSvg(team.symbol, '#ffffff');
-      el.append(t);
-    }
-    el.style.setProperty('--team', team ? team.color : 'transparent');
-    el.classList.toggle('has-team', !!team);
+    el.classList.toggle('gone', !!info.game);
     const name = document.createElement('span');
     name.className = 'plate-name';
     name.textContent = info.nickname;
     el.append(badge, name);
-    // 운영자 배지 (숨바꼭질 중에는 서버가 host=false 로 바꿔 숨김)
-    if (info.host) {
-      const s = document.createElement('span');
-      s.className = 'plate-host';
-      s.textContent = '운영자';
-      el.append(s);
-    }
-    // 이스터에그 칭호: 이름표 위쪽 작은 배지 (학년·팀 심볼과 겹치지 않게 따로 줄)
-    const egg = info.title ? EGG_BY_ID.get(info.title) : undefined;
-    el.classList.toggle('has-title', !!egg);
-    if (egg) {
+    if (info.vr) {
       const t = document.createElement('span');
-      t.className = 'plate-title';
-      t.style.setProperty('--ec', egg.color);
-      t.textContent = egg.title;
+      t.className = 'plate-vr';
+      t.textContent = 'VR';
+      t.title = 'VR PLAYER';
       el.append(t);
     }
     if (info.bath) {
       const s = document.createElement('span');
       s.className = 'plate-tag spring';
-      s.textContent = '♨';
+      s.textContent = '온천';
       el.append(s);
     }
     if (info.status === 'away') {
@@ -119,10 +98,9 @@ export class WorldOverlay {
     p.w = 0; // 다음 렌더에서 다시 측정
   }
 
-  /** 표시 설정 (이름표·팀·말풍선 숨기기) */
-  setHidden(o: { names: boolean; teams: boolean; bubbles: boolean }) {
+  /** 표시 설정 (이름표·말풍선 숨기기) */
+  setHidden(o: { names: boolean; bubbles: boolean }) {
     this.root.classList.toggle('hide-names', o.names);
-    this.root.classList.toggle('hide-teams', o.teams);
     this.root.classList.toggle('hide-bubbles', o.bubbles);
   }
 
@@ -187,15 +165,10 @@ export class WorldOverlay {
   addZoneLabels(zones: Zone[]) {
     for (const z of zones) {
       const el = document.createElement('div');
-      el.className = `zone-label phase-${z.phase}`;
+      el.className = `zone-label ${z.id === 'expo' ? 'expo' : ''}`;
       const name = document.createElement('span');
       name.textContent = z.name;
       el.append(name);
-      if (z.phase > 1) {
-        const b = document.createElement('em');
-        b.textContent = `${z.phase}차 예정`;
-        el.append(b);
-      }
       this.root.appendChild(el);
       this.zoneEls.push({ el, x: z.label.x, y: z.label.y });
     }

@@ -73,7 +73,7 @@ export class ChatBar {
           },
         },
         this.input,
-        h('button', { type: 'submit', class: 'btn-primary small' }, '보내기'),
+        h('button', { type: 'submit', class: 'btn main sm' }, '보내기'),
       ),
     );
     this.mini = h('ul', { class: 'chat-mini', onclick: () => this.open() });

@@ -2,20 +2,21 @@
  * Socket.IO 연결 래퍼.
  * - 자동 재연결 (Socket.IO 기본 기능)
  * - 세션 토큰 저장 → 새로고침/재연결 시 같은 캐릭터로 복귀
- * - 기기 키(uid) 저장 → 게시물·댓글 소유권과 운영자 팀 배정이 재접속 후에도 유지
+ * - 기기 키(uid) 저장 → 플레이어 패스가 이 기기에 묶임
  */
 import { io, type Socket } from 'socket.io-client';
-import type { ClientToServerEvents, JoinResult, MoveInput, Profile, ServerToClientEvents, SpectateResult } from '../../../shared/protocol';
+import type { AdmReq, GameAct, LvReq, LvRes } from '../../../shared/level';
+import type { ActResult, AdmRes, ClientToServerEvents, JoinResult, MoveInput, Profile, ServerToClientEvents, SpectateResult } from '../../../shared/protocol';
 
 export type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 // ?slot=2 처럼 붙이면 한 브라우저에서 캐릭터를 여러 개 따로 저장해 테스트할 수 있어요
 const SLOT = new URLSearchParams(location.search).get('slot')?.replace(/[^a-z0-9]/gi, '').slice(0, 8) ?? '';
 const SUFFIX = SLOT ? ':' + SLOT : '';
-const SESSION_KEY = `azit.session.v1${SUFFIX}`;
-const PROFILE_KEY = `azit.profile.v1${SUFFIX}`;
-const UID_KEY = `azit.uid.v1${SUFFIX}`;
-const PREF_KEY = `azit.prefs.v1${SUFFIX}`;
+const SESSION_KEY = `level.session.v1${SUFFIX}`;
+const PROFILE_KEY = `level.profile.v1${SUFFIX}`;
+const UID_KEY = `level.uid.v1${SUFFIX}`;
+const PREF_KEY = `level.prefs.v1${SUFFIX}`;
 
 function safeGet<T>(key: string): T | null {
   try {
@@ -121,8 +122,8 @@ export class Network {
     });
   }
 
-  join(profile: Profile, pos?: { x: number; y: number }) {
-    return this.req('join', { profile, uid: Storage.uid, pos }) as Promise<JoinResult>;
+  join(profile: Profile, o: { pos?: { x: number; y: number }; recover?: string } = {}) {
+    return this.req('join', { profile, uid: Storage.uid, ...o }) as Promise<JoinResult>;
   }
 
   resume(token: string) {
@@ -137,8 +138,20 @@ export class Network {
     return this.req('act', req) as Promise<{ ok: true } | { ok: false; reason: string }>;
   }
 
+  lv(req: LvReq) {
+    return this.req('lv', req) as Promise<LvRes>;
+  }
+  ga(a: GameAct) {
+    return this.req('ga', a) as Promise<ActResult>;
+  }
+  adm(req: AdmReq) {
+    return this.req('adm', req) as Promise<AdmRes>;
+  }
   sendMove(input: MoveInput) {
     if (this.socket.connected) this.socket.volatile.emit('m', input);
+  }
+  sendArena(input: MoveInput) {
+    if (this.socket.connected) this.socket.volatile.emit('gi', input);
   }
 
   leave() {

@@ -14,6 +14,7 @@ export default defineConfig({
     proxy: {
       '/socket.io': { target: SERVER, ws: true },
       '/api': { target: SERVER },
+      '/expo-up': { target: SERVER },
     },
   },
   build: {

@@ -1,9 +1,8 @@
 /**
- * 바닥(지형) 전체를 한 장의 텍스처로 굽습니다.
- * 모바일에서 타일 수백 개를 따로 그리는 것보다 훨씬 가볍습니다.
+ * 눈 덮인 마을 바닥 전체를 한 장의 텍스처로 굽고, 밤 조명 지도를 만듭니다.
  */
 import { TILE, WORLD_H, WORLD_W } from '../../../../shared/constants';
-import { T, tileAt, WORLD, type TileType } from '../../../../shared/map';
+import { T, tileAt, TREE, WORLD, type TileType } from '../../../../shared/map';
 import { P } from './palette';
 import { hash2, mix, PixelCanvas } from './pixel';
 import { PROP_SHADOW } from './props';
@@ -11,31 +10,8 @@ import { PROP_SHADOW } from './props';
 const W = WORLD_W;
 const H = WORLD_H;
 
-// 경계 우선순위 (높을수록 위에 깔린 재질)
-const PRIORITY: Record<number, number> = {
-  [T.GRASS]: 0,
-  [T.DIRT]: 1,
-  [T.SAND]: 2,
-  [T.PATH]: 3,
-  [T.STONE]: 4,
-  [T.PLAZA]: 5,
-  [T.DECK]: 6,
-  [T.WATER]: -1,
-  [T.SPRING]: -1,
-  [T.WALL]: 9,
-};
-
-const RIM: Record<number, string> = {
-  [T.DIRT]: P.dirtDark,
-  [T.SAND]: P.sandDark,
-  [T.PATH]: P.pathDark,
-  [T.STONE]: P.stoneDark,
-  [T.PLAZA]: '#dcc6a6',
-  [T.DECK]: P.woodDeep,
-};
-
 /** 부드러운 값 노이즈 */
-function valueNoise(x: number, y: number, scale: number, seed: number) {
+export function valueNoise(x: number, y: number, scale: number, seed: number) {
   const gx = x / scale;
   const gy = y / scale;
   const x0 = Math.floor(gx);
@@ -50,374 +26,313 @@ function valueNoise(x: number, y: number, scale: number, seed: number) {
   return a + (b - a) * s(fx) + (c - a) * s(fy) + (a - b - c + d) * s(fx) * s(fy);
 }
 
+export function snowColor(x: number, y: number) {
+  const n = hash2(x, y, 1);
+  const v = valueNoise(x, y, 30, 7) * 0.65 + valueNoise(x, y, 9, 3) * 0.35;
+  let c: string = v > 0.62 ? P.snowLight : v > 0.36 ? P.snow : P.snow2;
+  if (v < 0.24) c = mix(P.snow2, P.snowDark, 0.4);
+  if (n > 0.994) c = '#ffffff';
+  else if (n < 0.012) c = P.snowDark;
+  return c;
+}
+
+let baked: HTMLCanvasElement | null = null;
 export function bakeGround(): HTMLCanvasElement {
+  if (baked) return baked;
   const pc = new PixelCanvas(W, H);
   const ter = new Uint8Array(W * H);
-
-  // 1) 타일 → 픽셀 지형 + 모서리 둥글리기
-  for (let ty = 0; ty < WORLD.rows; ty++)
-    for (let tx = 0; tx < WORLD.cols; tx++) {
-      const t = tileAt(tx, ty);
-      for (let y = 0; y < TILE; y++)
-        for (let x = 0; x < TILE; x++) ter[(ty * TILE + y) * W + tx * TILE + x] = t;
+  // 1) 타일 → 픽셀 지형. 눈과 만나는 경계는 노이즈로 흐트러뜨려 쌓인 눈처럼
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const t = tileAt(Math.floor(x / TILE), Math.floor(y / TILE));
+      const jx = x + Math.round((valueNoise(x, y, 11, 31) - 0.5) * 9);
+      const jy = y + Math.round((valueNoise(x, y, 11, 47) - 0.5) * 9);
+      const j = tileAt(Math.floor(jx / TILE), Math.floor(jy / TILE));
+      const soft = (v: TileType) => v !== T.DECK && v !== T.SPRING && v !== T.WALL;
+      ter[y * W + x] = soft(t) && soft(j) ? j : t;
     }
-  const R = 5;
-  for (let ty = 0; ty < WORLD.rows; ty++)
-    for (let tx = 0; tx < WORLD.cols; tx++) {
-      const t = tileAt(tx, ty);
-      if (t === T.GRASS || t === T.WALL) continue;
-      for (const [sx, sy] of [
-        [-1, -1],
-        [1, -1],
-        [-1, 1],
-        [1, 1],
-      ]) {
-        const nx = tileAt(tx + sx, ty);
-        const ny = tileAt(tx, ty + sy);
-        if (nx === t || ny === t || tileAt(tx + sx, ty + sy) === t) continue;
-        if (ty + sy < 0 || ty + sy >= WORLD.rows || tx + sx < 0 || tx + sx >= WORLD.cols) continue;
-        const fillT = PRIORITY[nx] < PRIORITY[ny] ? nx : ny;
-        if (fillT === T.WALL) continue;
-        // 코너 사분원 바깥을 주변 재질로
-        const cx = sx < 0 ? R : TILE - R;
-        const cy = sy < 0 ? R : TILE - R;
-        for (let y = 0; y < TILE; y++)
-          for (let x = 0; x < TILE; x++) {
-            const inCorner = (sx < 0 ? x < cx : x >= cx) && (sy < 0 ? y < cy : y >= cy);
-            if (!inCorner) continue;
-            const dx = x + 0.5 - cx;
-            const dy = y + 0.5 - cy;
-            if (dx * dx + dy * dy > R * R) ter[(ty * TILE + y) * W + tx * TILE + x] = fillT;
-          }
-      }
-    }
-  const terAt = (x: number, y: number): TileType =>
-    (x < 0 || y < 0 || x >= W || y >= H ? T.GRASS : ter[y * W + x]) as TileType;
+  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? T.GRASS : ter[y * W + x]);
 
-  // 2) 재질별 픽셀 칠하기
-  const plazaCx = 30 * TILE;
-  const plazaCy = 17.5 * TILE;
-  const portalCx = 49 * TILE;
-  const portalCy = 8.5 * TILE;
-  const fireCx = 11 * TILE + 8;
-  const fireCy = 26 * TILE + 8;
+  // 2) 재질
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
       const t = ter[y * W + x];
       const n = hash2(x, y, 1);
       let c: string;
       switch (t) {
-        case T.GRASS: {
-          const v = valueNoise(x, y, 22, 7) * 0.7 + valueNoise(x, y, 7, 3) * 0.3;
-          c = v > 0.62 ? P.grassLight : v > 0.5 ? P.grass : v > 0.3 ? P.grass2 : P.grassDark;
-          if (v > 0.5 && v < 0.62 && n > 0.93) c = P.grass2;
-          if (n < 0.025) c = P.grassDark;
-          break;
-        }
         case T.PATH: {
-          c = n > 0.94 ? P.pathLight : n < 0.05 ? P.pathDark : P.path;
-          const pv = valueNoise(x, y, 9, 11);
-          if (pv > 0.78 && n > 0.4) c = mix(P.path, P.pathDark, 0.5);
+          // 둥근 자갈돌 길
+          const row = Math.floor(y / 6);
+          const off = row % 2 ? 5 : 0;
+          const cell = Math.floor((x + off) / 10);
+          const lx = (x + off) % 10;
+          const ly = y % 6;
+          const tone = hash2(cell, row, 21);
+          c = tone > 0.7 ? P.paveLight : tone > 0.35 ? P.pave : P.pave2;
+          if (ly === 0 || lx === 0) c = P.paveDark;
+          else if (ly === 1 && lx > 1 && lx < 8) c = mix(c, '#ffffff', 0.22);
+          else if ((ly === 5 && lx > 1) || lx === 9) c = mix(c, P.paveDark, 0.4);
+          if (valueNoise(x, y, 13, 12) > 0.74 && n > 0.35) c = snowColor(x, y);
           break;
         }
         case T.PLAZA: {
-          const row = Math.floor(y / 8);
-          const off = row % 2 ? 4 : 0;
-          const lx = (x + off) % 8;
-          const ly = y % 8;
-          const tid = hash2(Math.floor((x + off) / 8), row, 21);
-          c = tid > 0.9 ? '#fbe3d3' : tid > 0.8 ? '#e9f2f1' : tid > 0.45 ? P.plaza : P.plazaAlt;
-          if (lx === 0 || ly === 0) c = P.plazaGrout;
-          else if (lx === 1 && ly === 1) c = mix(c, '#ffffff', 0.5);
-          // 가운데 문양: 서로 맞물린 두 고리 (선배·후배)
-          const dx = x + 0.5 - plazaCx;
-          const dy = y + 0.5 - plazaCy;
-          const d0 = Math.sqrt(dx * dx + dy * dy);
-          if (d0 < 34) {
-            if (d0 > 31) c = '#e3cba9';
-            else if (d0 > 29) c = '#f3dfc2';
-            else c = lx === 0 || ly === 0 ? '#ead8bf' : '#fbf3e6';
-            const dA = Math.hypot(dx + 8, dy);
-            const dB = Math.hypot(dx - 8, dy);
-            const inA = dA > 11 && dA < 15;
-            const inB = dB > 11 && dB < 15;
-            if (inB) c = dB < 12 || dB > 14 ? P.skyDark : P.sky;
-            // 맞물림 효과: 위쪽 교차점은 코랄이 위로
-            if (inA && (!inB || dy < 0)) c = dA < 12 || dA > 14 ? P.coralDark : P.coral;
-          }
-          break;
-        }
-        case T.SAND: {
-          c = n > 0.93 ? P.sandLight : n < 0.06 ? P.sandDark : P.sand;
-          if (valueNoise(x, y, 6, 5) > 0.82) c = mix(P.sand, P.sandDark, 0.45);
+          // 트리를 중심으로 둥글게 깔린 돌바닥
+          const dx = x + 0.5 - TREE.x;
+          const dy = (y + 0.5 - (TREE.y - 4)) * 1.35;
+          const d = Math.hypot(dx, dy);
+          const ring = Math.floor(d / 9);
+          const ang = Math.atan2(dy, dx) / (Math.PI * 2) + 0.5;
+          const segs = Math.max(8, ring * 5);
+          const sa = ang * segs + (ring % 2) * 0.5;
+          const tone = hash2(Math.floor(sa), ring, 5);
+          c = tone > 0.72 ? P.plazaLight : tone > 0.36 ? P.plaza : P.plaza2;
+          if (ring === 9 || ring === 15) c = tone > 0.5 ? P.redDark : mix(P.redDark, P.plaza2, 0.25);
+          const fr = d % 9;
+          const fa = (sa % 1) * ((d * Math.PI * 2) / segs);
+          if (fr < 1 || fa < 1) c = P.plazaGrout;
+          else if (fr < 2) c = mix(c, '#ffffff', 0.18);
+          if (valueNoise(x, y, 17, 19) > 0.77 && n > 0.3) c = snowColor(x, y);
           break;
         }
         case T.DIRT: {
-          c = n > 0.92 ? '#e8c9a4' : n < 0.07 ? P.dirtDark : P.dirt;
-          const fd = Math.hypot(x - fireCx, (y - fireCy) * 1.3);
-          if (fd < 11) c = mix(c, '#8a6a55', 0.45);
-          else if (fd < 15 && n > 0.5) c = mix(c, '#a7856a', 0.3);
+          c = n > 0.9 ? '#a38a71' : n < 0.1 ? P.dirtDark : P.dirt;
+          if (valueNoise(x, y, 8, 5) > 0.7) c = mix(P.dirt, P.snow2, 0.45);
           break;
         }
         case T.DECK: {
-          const board = Math.floor(y / 5);
-          const seamX = (x + board * 11) % 26 === 0;
-          const tone = hash2(Math.floor((x + board * 11) / 26), board, 9);
-          c = tone > 0.66 ? P.woodLight : tone > 0.33 ? P.wood : '#d39f6e';
-          if (y % 5 === 4) c = P.woodDark;
-          else if (seamX) c = P.woodDark;
-          else if (y % 5 === 0) c = mix(c, '#ffffff', 0.18);
-          if (n > 0.97) c = P.woodDark;
+          const board = Math.floor(y / 6);
+          const seam = (x + board * 13) % 34 === 0;
+          const tone = hash2(Math.floor((x + board * 13) / 34), board, 9);
+          c = tone > 0.66 ? P.woodLight : tone > 0.33 ? P.wood : '#9a6f48';
+          if (y % 6 === 5 || seam) c = P.woodDark;
+          else if (y % 6 === 0) c = mix(c, '#ffffff', 0.15);
+          else if (n > 0.965) c = P.woodDark;
+          if (valueNoise(x, y, 15, 23) > 0.78 && n > 0.25) c = P.snow;
           break;
         }
         case T.STONE: {
-          const row = Math.floor(y / 7);
-          const off = (row * 5) % 11;
-          const lx = (x + off) % 11;
-          const tid = hash2(Math.floor((x + off) / 11), row, 4);
-          c = tid > 0.6 ? P.stone : tid > 0.3 ? '#dcdfec' : P.stoneLight;
-          if (lx === 0 || y % 7 === 0) c = P.stoneDark;
-          const pd = Math.hypot(x + 0.5 - portalCx, (y + 0.5 - portalCy - 6) * 1.25);
-          if (pd > 47 && pd < 49) c = '#c7b6f2';
-          if (pd > 52 && pd < 53.2) c = '#c7b6f2';
-          break;
-        }
-        case T.WATER: {
-          const depth = valueNoise(x, y, 14, 2);
-          c = depth > 0.55 ? P.waterDeep : P.water;
-          const wave = Math.sin(x * 0.35 + Math.sin(y * 0.6) * 2 + y * 0.9);
-          if (wave > 0.96 && n > 0.3) c = P.waterLight;
+          const lx = x % 16;
+          const ly = y % 16;
+          const tone = hash2(Math.floor(x / 16), Math.floor(y / 16), 4);
+          c = tone > 0.5 ? P.stoneLight : '#b4bdc9';
+          if (!lx || !ly) c = P.stoneDark;
+          else if (lx === 1 || ly === 1) c = mix(c, '#ffffff', 0.3);
+          if (valueNoise(x, y, 14, 29) > 0.76) c = snowColor(x, y);
           break;
         }
         case T.SPRING: {
-          // 따뜻한 온천물 (청록 + 살짝 복숭아빛 반짝임)
-          const depth = valueNoise(x, y, 12, 4);
-          c = depth > 0.6 ? '#7fd3c5' : depth > 0.34 ? '#93ded0' : '#a8e7d9';
-          const wave = Math.sin(x * 0.3 + Math.sin(y * 0.7) * 2 + y * 1.1);
-          if (wave > 0.95 && n > 0.35) c = '#d8f7ef';
-          else if (n > 0.996) c = '#ffe4d3';
+          const depth = valueNoise(x, y, 13, 4);
+          c = depth > 0.6 ? '#4d9aa0' : depth > 0.34 ? '#60b0b1' : '#7cc5c0';
+          if (Math.sin(x * 0.3 + Math.sin(y * 0.7) * 2 + y * 1.1) > 0.94 && n > 0.3) c = '#c5ece6';
           break;
         }
-        case T.WALL:
         default:
-          c = P.plaster;
+          c = snowColor(x, y);
       }
       pc.set(x, y, c);
     }
 
-  // 3) 경계선 (재질이 바뀌는 곳)
-  for (let y = 0; y < H; y++)
-    for (let x = 0; x < W; x++) {
-      const t = ter[y * W + x];
-      if (t === T.WALL || t === T.SPRING) continue;
-      const nb = [terAt(x - 1, y), terAt(x + 1, y), terAt(x, y - 1), terAt(x, y + 1)];
-      if (nb.some((v) => v === T.SPRING)) continue;
-      if (t === T.WATER) {
-        // 물가 하이라이트
-        if (nb.some((v) => v !== T.WATER && v !== T.DECK)) pc.set(x, y, '#d9f4fe');
-        else if (
-          [terAt(x - 2, y), terAt(x + 2, y), terAt(x, y - 2), terAt(x, y + 2)].some((v) => v !== T.WATER && v !== T.DECK)
-        )
-          pc.set(x, y, P.waterLight);
-        continue;
-      }
-      if (nb.some((v) => v === T.WATER)) {
-        pc.set(x, y, t === T.DECK ? P.woodDeep : '#7fb46a');
-        continue;
-      }
-      const pr = PRIORITY[t];
-      if (pr > 0 && nb.some((v) => PRIORITY[v] < pr && v !== T.WALL)) {
-        pc.set(x, y, RIM[t] ?? P.pathDark);
-      } else if (t === T.GRASS && pr === 0) {
-        // 길 가장자리 아래쪽에 풀 그늘
-        if (PRIORITY[terAt(x, y - 1)] > 0 && terAt(x, y - 1) !== T.WALL) pc.set(x, y, P.grassDark);
+  // 3) 눈 두께: 길 쪽으로 쌓인 눈 턱
+  for (let y = 1; y < H - 1; y++)
+    for (let x = 1; x < W - 1; x++) {
+      const t = at(x, y);
+      const up = at(x, y - 1);
+      const dn = at(x, y + 1);
+      if (t === T.GRASS) {
+        if (dn !== T.GRASS && dn !== T.SPRING && dn !== T.WALL) pc.set(x, y, P.snowDeep);
+        else if (at(x, y + 2) !== T.GRASS && at(x, y + 2) !== T.SPRING) pc.set(x, y, '#ffffff');
+        else if (up !== T.GRASS && up !== T.WALL) pc.set(x, y, '#ffffff');
+      } else if (t !== T.SPRING && t !== T.WALL) {
+        if (up === T.GRASS) pc.tint(x, y, P.ink, 0.34);
+        else if (at(x, y - 2) === T.GRASS) pc.tint(x, y, P.ink, 0.16);
+        if (t === T.DECK && dn !== T.DECK) pc.set(x, y, P.woodDeep);
       }
     }
 
-  // 3-2) 온천 돌 테두리 (물에서 6px 이내의 땅을 돌로)
-  {
-    const RIM_W = 6;
-    const dist = new Uint8Array(W * H).fill(255);
-    let frontier: number[] = [];
-    for (let i = 0; i < W * H; i++)
-      if (ter[i] === T.SPRING) {
-        dist[i] = 0;
-        frontier.push(i);
-      }
-    for (let d = 1; d <= RIM_W && frontier.length; d++) {
-      const next: number[] = [];
-      for (const i of frontier) {
-        const x = i % W;
-        const y = (i / W) | 0;
-        for (const [nx, ny] of [
-          [x - 1, y],
-          [x + 1, y],
-          [x, y - 1],
-          [x, y + 1],
-        ]) {
-          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-          const j = ny * W + nx;
-          if (dist[j] !== 255) continue;
-          dist[j] = d;
-          next.push(j);
-        }
-      }
-      frontier = next;
-    }
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < W; x++) {
-        const i = y * W + x;
-        const d = dist[i];
-        if (ter[i] === T.SPRING) {
-          // 물가 거품
-          let edge = 0;
-          for (const [nx, ny] of [
-            [x - 1, y],
-            [x + 1, y],
-            [x, y - 1],
-            [x, y + 1],
-          ])
-            if (terAt(nx, ny) !== T.SPRING) edge = 1;
-          if (edge) pc.set(x, y, '#ecfcf8');
-          continue;
-        }
-        if (d === 255 || ter[i] === T.WALL) continue;
-        const row = Math.floor(y / 5);
-        const sx = x + (row % 2) * 3;
-        const tone = hash2(Math.floor(sx / 6), row, 31);
-        let c = tone > 0.66 ? '#dbd2c6' : tone > 0.33 ? '#c9bfb2' : '#b8ac9f';
-        const seam = sx % 6 === 0 || y % 5 === 0;
-        if (seam) c = '#9a8e81';
-        else if (sx % 6 === 1 && y % 5 === 1) c = '#ede7dd';
-        if (d === 1) c = '#8c8175';
-        if (d === RIM_W) c = '#867a6e';
-        pc.set(x, y, c);
-      }
-  }
+  stoneRim(pc, ter);
+  footprints(pc, ter);
+  snowDeco(pc, ter);
+  backForest(pc);
 
-  // 4) 풀 장식 (풀잎·꽃)
-  const deco = (tx: number, ty: number) => {
-    if (tileAt(tx, ty) !== T.GRASS) return;
-    const r = hash2(tx, ty, 99);
-    const x = tx * TILE + 3 + Math.floor(hash2(tx, ty, 5) * 10);
-    const y = ty * TILE + 4 + Math.floor(hash2(tx, ty, 6) * 9);
-    if (ter[y * W + x] !== T.GRASS) return;
-    let nearOther = false;
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (tileAt(tx + i, ty + j) !== T.GRASS) nearOther = true;
-    if (r < 0.32) {
-      // 풀잎 V
-      pc.set(x, y, P.grassDark);
-      pc.set(x - 1, y - 1, P.grassDark);
-      pc.set(x + 1, y - 1, P.grassDark);
-      pc.set(x - 1, y - 2, P.grassLight);
-      if (hash2(tx, ty, 8) > 0.5) {
-        pc.set(x + 4, y + 2, P.grassDark);
-        pc.set(x + 3, y + 1, P.grassDark);
-        pc.set(x + 5, y + 1, P.grassDark);
-      }
-    } else if (r < 0.43 && !nearOther) {
-      const petals = ['#ffffff', P.lemon, P.pink, P.lavenderLight, '#ffd0c4'];
-      const pcol = petals[Math.floor(hash2(tx, ty, 12) * petals.length)];
-      const center = pcol === P.lemon ? P.coral : P.lemon;
-      const flower = (fx: number, fy: number) => {
-        pc.set(fx, fy - 1, pcol);
-        pc.set(fx - 1, fy, pcol);
-        pc.set(fx + 1, fy, pcol);
-        pc.set(fx, fy + 1, pcol);
-        pc.set(fx, fy, center);
-        pc.set(fx, fy + 2, P.grassDark);
-      };
-      flower(x, y);
-      if (hash2(tx, ty, 13) > 0.4) flower(x + 4, y + 3);
-      if (hash2(tx, ty, 14) > 0.6) flower(x - 3, y + 4);
-    } else if (r < 0.47) {
-      // 작은 돌
-      pc.set(x, y, '#d9d6cf');
-      pc.set(x + 1, y, '#c3bfb8');
-      pc.set(x, y - 1, '#ecebe6');
-    }
-  };
-  for (let ty = 3; ty < WORLD.rows; ty++) for (let tx = 0; tx < WORLD.cols; tx++) deco(tx, ty);
-
-  // 5) 본관 벽면 (위쪽 3줄)
-  paintWall(pc);
-
-  // 6) 소품 그림자
+  // 소품 그림자
   for (const p of WORLD.props) {
     const s = PROP_SHADOW[p.kind];
     if (!s || p.flat) continue;
     const [rx, ry] = s;
-    for (let y = Math.floor(p.y - ry - 1); y <= Math.ceil(p.y + ry - 1); y++)
+    for (let y = Math.floor(p.y - ry - 1); y <= Math.ceil(p.y + ry); y++)
       for (let x = Math.floor(p.x - rx); x <= Math.ceil(p.x + rx); x++) {
-        const dx = (x + 0.5 - p.x) / rx;
-        const dy = (y + 0.5 - (p.y - 1)) / ry;
-        const d = dx * dx + dy * dy;
-        if (d > 1 || y < 48) continue;
-        pc.tint(x, y, P.shadow, d < 0.5 ? 0.2 : 0.12);
+        const d = ((x + 0.5 - p.x) / rx) ** 2 + ((y + 0.5 - p.y) / ry) ** 2;
+        if (d <= 1) pc.tint(x, y, '#2c3d55', d < 0.6 ? 0.34 : 0.2);
       }
   }
-
-  return pc.flush();
+  return (baked = pc.flush());
 }
 
-function paintWall(pc: PixelCanvas) {
-  const wallBottom = 48;
-  for (let y = 0; y < wallBottom; y++)
-    for (let x = 0; x < W; x++) {
-      let c: string;
-      if (y < 12) {
-        // 지붕 기와
-        const row = Math.floor(y / 4);
-        const off = row % 2 ? 5 : 0;
-        const lx = (x + off) % 10;
-        const ly = y % 4;
-        const tone = hash2(Math.floor((x + off) / 10), row, 17);
-        c = tone > 0.75 ? P.roofLight : tone > 0.2 ? P.roof : '#ec8a74';
-        if (ly === 3) c = P.roofDark;
-        else if (lx === 0) c = mix(P.roof, P.roofDark, 0.6);
-        else if (ly === 0 && lx > 1 && lx < 8) c = mix(c, '#ffffff', 0.15);
-      } else if (y < 15) {
-        c = y === 12 ? P.woodLight : y === 13 ? P.wood : P.woodDeep;
-      } else if (y < 43) {
-        c = hash2(x, y, 2) > 0.95 ? P.plasterDark : P.plaster;
-        const bx = x % 96;
-        if (bx < 4) c = bx === 0 ? P.woodDeep : bx === 3 ? P.woodDark : P.wood;
-        if (y === 15) c = mix(P.plaster, P.ink, 0.12);
-      } else {
-        // 돌 기단
-        const lx = (x + (y > 45 ? 6 : 0)) % 12;
-        c = y === 43 ? P.stoneLight : lx === 0 ? P.stoneDark : P.stone;
-        if (y === 47) c = P.stoneDark;
+/** 온천 돌 테두리 (물에서 6px 이내의 땅) */
+function stoneRim(pc: PixelCanvas, ter: Uint8Array) {
+  const RIM = 7;
+  const dist = new Uint8Array(W * H).fill(255);
+  let front: number[] = [];
+  for (let i = 0; i < W * H; i++)
+    if (ter[i] === T.SPRING) {
+      dist[i] = 0;
+      front.push(i);
+    }
+  for (let d = 1; d <= RIM && front.length; d++) {
+    const next: number[] = [];
+    for (const i of front)
+      for (const j of [i - 1, i + 1, i - W, i + W]) {
+        if (j < 0 || j >= W * H || dist[j] !== 255) continue;
+        dist[j] = d;
+        next.push(j);
       }
-      pc.set(x, y, c);
+    front = next;
+  }
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W;
+    const y = (i / W) | 0;
+    const d = dist[i];
+    if (ter[i] === T.SPRING) {
+      if ([i - 1, i + 1, i - W, i + W].some((j) => ter[j] !== T.SPRING)) pc.set(x, y, '#d9f3ee');
+      continue;
     }
-  // 창문
-  for (let wx = 48; wx < W; wx += 96) {
-    if (Math.abs(wx - 480) < 60) continue;
-    const x0 = wx - 12;
-    const y0 = 19;
-    pc.rect(x0 - 1, y0 - 1, 26, 19, P.woodDeep);
-    pc.rect(x0, y0, 24, 17, P.woodDark);
-    pc.rect(x0 + 2, y0 + 2, 20, 13, P.glass);
-    for (let i = 0; i < 6; i++) pc.set(x0 + 4 + i, y0 + 3 + i, P.glassLight);
-    for (let i = 0; i < 4; i++) pc.set(x0 + 12 + i, y0 + 3 + i, P.glassLight);
-    pc.vline(x0 + 11, y0 + 2, y0 + 14, P.woodDark);
-    pc.hline(x0 + 2, x0 + 21, y0 + 8, P.woodDark);
-    // 화분 상자
-    pc.rect(x0 - 2, y0 + 18, 28, 4, P.wood);
-    pc.hline(x0 - 2, x0 + 25, y0 + 21, P.woodDeep);
-    const cols = [P.coral, P.pink, P.lemon, '#ffffff', P.lavender];
-    for (let i = 0; i < 7; i++) {
-      const fx = x0 + i * 4;
-      pc.set(fx, y0 + 17, P.leafDark);
-      pc.set(fx + 1, y0 + 16, cols[(i + wx) % cols.length]);
-      pc.set(fx + 1, y0 + 17, P.leaf);
+    if (d === 255) continue;
+    const row = Math.floor(y / 6);
+    const sx = x + (row % 2) * 4;
+    const tone = hash2(Math.floor(sx / 8), row, 31);
+    let c: string = tone > 0.66 ? '#9da5ae' : tone > 0.33 ? '#858e99' : '#747d89';
+    if (sx % 8 === 0 || y % 6 === 0) c = '#565f6b';
+    else if (y % 6 === 1) c = P.snow;
+    if (d === 1) c = '#4b535f';
+    pc.set(x, y, c);
+  }
+}
+
+/** 눈 위 발자국 */
+function footprints(pc: PixelCanvas, ter: Uint8Array) {
+  const trail = (x0: number, y0: number, x1: number, y1: number, bend: number) => {
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const nx = -(y1 - y0) / len;
+    const ny = (x1 - x0) / len;
+    for (let d = 0, i = 0; d < len; d += 7, i++) {
+      const t = d / len;
+      const off = Math.sin(t * Math.PI) * bend + (i % 2 ? 2 : -2);
+      const x = Math.round(x0 + (x1 - x0) * t + nx * off);
+      const y = Math.round(y0 + (y1 - y0) * t + ny * off);
+      if (ter[y * W + x] !== T.GRASS) continue;
+      pc.rect(x, y, 2, 1, P.snowDeep);
+      pc.set(x, y + 1, '#ffffff');
+      pc.set(x + 1, y + 1, '#ffffff');
+    }
+  };
+  trail(200, 360, 300, 560, 24);
+  trail(330, 590, 190, 500, -18);
+  trail(470, 470, 400, 570, 16);
+  trail(680, 480, 830, 540, 22);
+  trail(1060, 380, 1030, 560, -26);
+  trail(900, 640, 985, 560, 12);
+  trail(640, 590, 730, 620, -10);
+  trail(110, 350, 80, 530, 14);
+}
+
+/** 마른 풀 · 눈 더미 */
+function snowDeco(pc: PixelCanvas, ter: Uint8Array) {
+  for (let ty = 4; ty < WORLD.rows; ty++)
+    for (let tx = 1; tx < WORLD.cols - 1; tx++) {
+      if (tileAt(tx, ty) !== T.GRASS) continue;
+      const r = hash2(tx, ty, 99);
+      const x = tx * TILE + 3 + Math.floor(hash2(tx, ty, 5) * 10);
+      const y = ty * TILE + 4 + Math.floor(hash2(tx, ty, 6) * 9);
+      if (ter[y * W + x] !== T.GRASS || ter[(y + 3) * W + x] !== T.GRASS) continue;
+      if (r < 0.14) {
+        for (const [ox, h] of [[-2, 3], [0, 5], [2, 4], [4, 2]]) pc.vline(x + ox, y - h, y, hash2(x + ox, y, 3) > 0.5 ? '#9b8a66' : '#7f7152');
+        pc.hline(x - 3, x + 5, y + 1, P.snowDark);
+      } else if (r < 0.3) {
+        const w = 4 + Math.floor(hash2(tx, ty, 8) * 5);
+        pc.ellipse(x, y, w, 2.6, (_dx, dy) => (dy < -0.1 ? '#ffffff' : dy > 0.5 ? P.snowDark : P.snow));
+      } else if (r < 0.34) {
+        pc.ellipse(x, y, 3, 2.2, (dx, dy) => (dy < -0.2 ? P.snowLight : dx > 0.2 ? '#6d7885' : '#8793a1'));
+      }
+    }
+}
+
+/** 맨 위: 밤 숲 */
+function backForest(pc: PixelCanvas) {
+  for (let y = 0; y < 48; y++) for (let x = 0; x < W; x++) pc.set(x, y, y < 14 ? '#5d7290' : y < 30 ? '#6d839f' : P.snow2);
+  for (let k = 0; k < 3; k++) {
+    const base = [26, 36, 47][k];
+    const col = [['#4a6078', '#41556b'], ['#3a5358', '#2f464b'], [P.pineDark, P.pineDeep]][k];
+    for (let cx = -6 + k * 5; cx < W + 10; cx += 11 + Math.floor(hash2(cx, k, 2) * 7)) {
+      const h = 18 + Math.floor(hash2(cx, k, 4) * 12) + k * 2;
+      for (let j = 0; j < h; j++) {
+        const tier = (j % 7) / 7;
+        const half = Math.max(0.5, (j / h) * 8 + tier * 2.2);
+        for (let x = Math.round(cx - half); x <= Math.round(cx + half); x++) {
+          const snowy = tier < 0.24 && x < cx + half * 0.3 && j > 2;
+          pc.set(x, base - h + j, snowy ? mix(P.snowDark, col[0], 0.3 - k * 0.12) : x < cx ? col[0] : col[1]);
+        }
+      }
     }
   }
-  // 벽 아래 그림자
-  for (let x = 0; x < W; x++) {
-    pc.tint(x, 48, P.shadow, 0.22);
-    pc.tint(x, 49, P.shadow, 0.14);
-    pc.tint(x, 50, P.shadow, 0.07);
+}
+
+// ------------------------------------------------------------------ 밤 조명 지도
+
+export const LIGHT_SCALE = 4;
+/** 밤 색 (곱하기로 덮음) */
+const NIGHT = [98, 116, 160];
+export interface Light {
+  x: number;
+  y: number;
+  r: number;
+  /** 0~1 */
+  a: number;
+  c?: [number, number, number];
+}
+const WARM: [number, number, number] = [255, 208, 138];
+export function worldLights(): Light[] {
+  const out: Light[] = [];
+  for (const p of WORLD.props) {
+    if (p.kind === 'lamp') out.push({ x: p.x, y: p.y - 14, r: 76, a: 0.85 });
+    if (p.kind === 'lantern') out.push({ x: p.x, y: p.y - 8, r: 46, a: 0.8 });
+    if (p.kind === 'campfire') out.push({ x: p.x, y: p.y, r: 104, a: 1, c: [255, 178, 104] });
+    if (p.kind === 'house') out.push({ x: p.x, y: p.y + 2, r: 70, a: 0.9 }, { x: p.x, y: p.y - 34, r: 48, a: 0.5 });
+    if (p.kind === 'foodtruck') out.push({ x: p.x, y: p.y + 8, r: 108, a: 0.95 });
+    if (p.kind === 'stall') out.push({ x: p.x, y: p.y + 4, r: 64, a: 0.8 });
+    if (p.kind === 'picnic') out.push({ x: p.x, y: p.y - 14, r: 56, a: 0.5 });
+    if (p.kind === 'expo') out.push({ x: p.x, y: p.y - 30, r: 120, a: 0.95, c: [225, 240, 255] }, { x: p.x, y: p.y + 14, r: 80, a: 0.7, c: [225, 240, 255] });
+    if (p.kind === 'bigTree') out.push({ x: p.x, y: p.y - 40, r: 130, a: 0.8 }, { x: p.x, y: p.y + 16, r: 150, a: 0.55 });
+    if (p.kind === 'photoWall') out.push({ x: p.x, y: p.y + 6, r: 96, a: 0.85 });
+    if (p.kind === 'tent') out.push({ x: p.x, y: p.y - 6, r: 40, a: 0.6 });
+    if (p.kind === 'gate') out.push({ x: p.x - 38, y: p.y - 20, r: 48, a: 0.7 }, { x: p.x + 38, y: p.y - 20, r: 48, a: 0.7 });
   }
+  return out;
+}
+export function bakeLight(w: number, h: number, lights: Light[], night = NIGHT, scale = LIGHT_SCALE): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = Math.ceil(w / scale);
+  c.height = Math.ceil(h / scale);
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = `rgb(${night.join(',')})`;
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.globalCompositeOperation = 'lighter';
+  for (const l of lights) {
+    const [r, g, b] = l.c ?? WARM;
+    const x = l.x / scale;
+    const y = l.y / scale;
+    const rr = l.r / scale;
+    const grd = ctx.createRadialGradient(x, y, 0, x, y, rr);
+    const col = (a: number) => `rgba(${r},${g},${b},${(a * l.a).toFixed(3)})`;
+    grd.addColorStop(0, col(0.62));
+    grd.addColorStop(0.35, col(0.36));
+    grd.addColorStop(0.7, col(0.1));
+    grd.addColorStop(1, col(0));
+    ctx.fillStyle = grd;
+    ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2);
+  }
+  return c;
+}
+let lightMap: HTMLCanvasElement | null = null;
+export function worldLightMap() {
+  return (lightMap ??= bakeLight(WORLD_W, WORLD_H, worldLights()));
 }

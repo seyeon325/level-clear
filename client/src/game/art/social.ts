@@ -1,8 +1,8 @@
 /** 소셜 연출용 픽셀 아트: 이모티콘 말풍선, 팀 링, 종이비행기, 물풍선, 뿅망치 등 */
-import { EMOTES, TEAM_SYMBOL_ROWS, TEAMS, type EmoteId } from '../../../../shared/social';
+import { EMOTES, type EmoteId } from '../../../../shared/social';
 import { PixelCanvas } from './pixel';
 
-const OUT = '#3d3047';
+const OUT = '#1d2430';
 
 type Grid = string[];
 function paint(pc: PixelCanvas, rows: Grid, ox: number, oy: number, colors: Record<string, string>) {
@@ -70,23 +70,6 @@ export function buildEmote(id: EmoteId): HTMLCanvasElement {
 }
 
 export const EMOTE_KEYS = EMOTES.map((e) => `emote-${e}`);
-
-/** 발밑 팀 컬러 링 */
-export function buildTeamRing(color: string): HTMLCanvasElement {
-  const pc = new PixelCanvas(18, 8);
-  pc.ellipse(9, 4, 8.5, 3.5, (dx, dy) => (dx * dx + dy * dy > 0.5 ? color : null));
-  return pc.flush();
-}
-
-/** 팀 심볼 (캐릭터 위) */
-export function buildTeamBadge(teamId: number): HTMLCanvasElement {
-  const t = TEAMS[teamId];
-  const pc = new PixelCanvas(11, 11);
-  pc.circle(5.5, 5.5, 5, t.color);
-  paint(pc, TEAM_SYMBOL_ROWS[t.symbol], 2, 2, { '#': '#ffffff' });
-  pc.outline(OUT);
-  return pc.flush();
-}
 
 export function buildPlane(): HTMLCanvasElement {
   const pc = new PixelCanvas(12, 9);

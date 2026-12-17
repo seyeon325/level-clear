@@ -4,12 +4,12 @@
  *  - unlockButton: 소리를 켜 두었지만 브라우저가 아직 막고 있을 때 크게 보이는 '소리 켜기' 버튼
  */
 import { h } from '../ui/dom';
-import type { Channel, Engine } from './Sound';
+import { sound, type Channel, type Engine } from './Sound';
 
 const LABEL: Record<Channel | 'master', string> = { master: '전체', bgm: '배경음악', sfx: '효과음', amb: '환경음' };
 
-export function soundControls(e: Engine, note?: string) {
-  const toggle = h('button', { type: 'button', class: 'snd-toggle' });
+export function soundControls(e: Engine = sound(), note?: string) {
+  const toggle = h('button', { type: 'button', class: 'btn wide snd-toggle' });
   const sliders = (['master', 'bgm', 'sfx', 'amb'] as const).map((c) => {
     const input = h('input', {
       type: 'range',
@@ -22,9 +22,9 @@ export function soundControls(e: Engine, note?: string) {
     input.value = String(Math.round(e.settings[c] * 100));
     return h('label', { class: 'snd-row' }, h('span', {}, LABEL[c]), input);
   });
-  const box = h('div', { class: 'snd-controls' }, toggle, h('div', { class: 'snd-sliders' }, ...sliders), note ? h('p', { class: 'muted small' }, note) : null);
+  const box = h('div', { class: 'snd-controls' }, toggle, h('div', { class: 'snd-sliders' }, ...sliders), note ? h('p', { class: 'dim' }, note) : null);
   const render = () => {
-    toggle.textContent = e.enabled ? (e.locked ? '🔈 화면을 눌러 소리 켜기' : '🔊 소리 켜짐 (누르면 끄기)') : '🔇 소리 꺼짐 (누르면 켜기)';
+    toggle.textContent = e.enabled ? (e.locked ? '화면을 누르면 소리가 켜져요' : '소리 켜짐 — 끄기') : '소리 꺼짐 — 켜기';
     toggle.classList.toggle('on', e.enabled);
     box.classList.toggle('off', !e.enabled);
   };
@@ -62,7 +62,7 @@ export function soundButton(e: Engine) {
 
 /** 소리는 켜져 있는데 브라우저가 막은 상태 → 한 번 누르면 시작 */
 export function unlockButton(e: Engine) {
-  const b = h('button', { type: 'button', class: 'snd-unlock hidden' }, '🔊 소리 켜기', h('small', {}, '화면을 한 번 눌러주세요'));
+  const b = h('button', { type: 'button', class: 'btn main snd-unlock hidden' }, '소리 켜기', h('small', {}, '화면을 한 번 눌러주세요'));
   b.addEventListener('click', () => e.setEnabled(true));
   const render = () => b.classList.toggle('hidden', !e.locked);
   e.onChange(render);

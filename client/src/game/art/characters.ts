@@ -237,7 +237,7 @@ const SKINS = [
   { base: '#e9bb93', dark: '#d39f77' },
 ];
 
-const OUTLINE = '#3d3047';
+const OUTLINE = '#1d2430';
 const EYE = '#3b2e44';
 const BLUSH = '#ff9f9a';
 const MOUTH = '#8a3a4a';

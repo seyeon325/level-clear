@@ -1,5 +1,5 @@
 /**
- * 아지트 사운드 엔진 (WebAudio)
+ * LEVEL CLEAR! 사운드 엔진 (WebAudio)
  *  - 음원 파일 없이 브라우저에서 직접 합성하는 오리지널 8비트 음악·효과음 (저작권 걱정 없음)
  *  - 채널: 배경음악(bgm) · 효과음(sfx) · 환경음(amb) 각각 볼륨 + 전체 음소거
  *  - 효과음: 이름별 쿨타임 · 동시 재생 수 제한 · 거리 감쇠 · 경고/승리음 우선 재생
@@ -11,9 +11,9 @@
 
 export type SoundRole = 'player' | 'screen' | 'admin';
 export type Channel = 'bgm' | 'sfx' | 'amb';
-export type TrackId = 'azit' | 'hsHide' | 'hsSearch' | 'stage' | 'raidLobby' | 'raid' | 'raidShield' | 'raidFinal' | 'victory' | 'awards';
+export type TrackId = 'village' | 'campfire' | 'gallery' | 'night' | 'game' | 'calm' | 'lucky' | 'award' | 'ending' | 'finale';
 
-/** 파일로 덮어쓸 소리 이름 (예: ['bgm/azit', 'sfx/fanfare']) — 파일이 없으면 넣지 마세요 */
+/** 파일로 덮어쓸 소리 이름 (예: ['bgm/village', 'sfx/fanfare']) — 파일이 없으면 넣지 마세요 */
 const FILE_OVERRIDES: string[] = [];
 
 interface Settings {
@@ -42,6 +42,37 @@ interface SfxDef {
 
 const SFX: Record<string, SfxDef> = {
   // UI
+  'coin': { cd: 80, vol: 0.5, play: (e, t, v) => e.arp([988, 1319], 0.07, 'square', v * 0.6, t, 0.16) },
+  'quest': { cd: 1500, pri: true, vol: 0.9, play: (e, t, v) => e.fanfare(t, v) },
+  'door': { cd: 300, vol: 0.5, play: (e, t, v) => (e.noise(0.12, v, t, 500, 'lowpass'), e.arp([523, 659], 0.09, 'triangle', v, t + 0.08, 0.2)) },
+  'shutter': { cd: 300, vol: 0.7, play: (e, t, v) => (e.noise(0.04, v, t, 4000, 'highpass'), e.noise(0.05, v, t + 0.09, 2500, 'highpass')) },
+  'count': { cd: 400, vol: 0.6, play: (e, t, v) => e.tone(660, 0.12, 'square', v * 0.6, t) },
+  'go': { cd: 400, pri: true, vol: 0.8, play: (e, t, v) => e.tone(1320, 0.4, 'square', v * 0.6, t) },
+  'win': { cd: 1500, pri: true, vol: 0.8, play: (e, t, v) => e.fanfare(t, v) },
+  'lose': { cd: 1500, pri: true, vol: 0.6, play: (e, t, v) => e.arp([523, 494, 440, 392], 0.14, 'triangle', v, t, 0.24) },
+  'snow.dig': { cd: 120, vol: 0.5, play: (e, t, v) => (e.noise(0.13, v, t, 1600, 'bandpass', 700), e.noise(0.08, v * 0.5, t + 0.1, 900, 'lowpass')) },
+  'find': { cd: 200, vol: 0.7, play: (e, t, v) => e.arp([784, 988, 1319, 1568], 0.06, 'triangle', v, t, 0.2) },
+  'dig.pick': { cd: 60, vol: 0.45, play: (e, t, v) => (e.noise(0.04, v, t, 2400, 'bandpass'), e.tone(220, 0.06, 'triangle', v, t, 140)) },
+  'hide.in': { cd: 300, vol: 0.5, play: (e, t, v) => e.noise(0.22, v, t, 800, 'bandpass', 300) },
+  'hide.rustle': { cd: 500, vol: 0.5, play: (e, t, v) => (e.noise(0.07, v, t, 1400, 'bandpass'), e.noise(0.09, v * 0.8, t + 0.13, 1100, 'bandpass')) },
+  'hide.knock': { cd: 250, vol: 0.6, play: (e, t, v) => [0, 0.1, 0.2].forEach((d) => e.tone(180, 0.07, 'triangle', v, t + d, 110)) },
+  'hide.caught': { cd: 300, pri: true, vol: 0.8, play: (e, t, v) => e.arp([1175, 988, 784, 587], 0.07, 'square', v * 0.6, t, 0.14) },
+  'ball.throw': { cd: 60, vol: 0.5, play: (e, t, v) => e.noise(0.18, v, t, 900, 'bandpass', 2600) },
+  'ball.hit': { cd: 60, pri: true, vol: 0.7, play: (e, t, v) => (e.tone(160, 0.16, 'sine', v, t, 60), e.noise(0.09, v, t, 1200, 'lowpass')) },
+  'ball.catch': { cd: 60, pri: true, vol: 0.7, play: (e, t, v) => e.arp([659, 880], 0.06, 'square', v * 0.6, t, 0.14) },
+  'mafia.night': { cd: 2000, pri: true, vol: 0.7, play: (e, t, v) => (e.tone(98, 1.6, 'triangle', v, t, undefined, 4), e.arp([392, 370, 311], 0.3, 'triangle', v * 0.6, t, 0.5)) },
+  'mafia.day': { cd: 2000, pri: true, vol: 0.6, play: (e, t, v) => e.arp([523, 659, 784, 1047], 0.12, 'triangle', v, t, 0.3) },
+  'mafia.vote': { cd: 300, vol: 0.6, play: (e, t, v) => (e.tone(440, 0.14, 'square', v * 0.5, t), e.tone(440, 0.14, 'square', v * 0.5, t + 0.2)) },
+  'rps.show': { cd: 300, pri: true, vol: 0.7, play: (e, t, v) => e.arp([392, 392, 784], 0.13, 'square', v * 0.6, t, 0.16) },
+  'stone': { cd: 60, vol: 0.7, play: (e, t, v) => (e.noise(0.03, v, t, 3000, 'highpass'), e.tone(520, 0.05, 'triangle', v, t, 300)) },
+  'draw.tick': { cd: 30, vol: 0.45, play: (e, t, v) => e.tone(880, 0.035, 'square', v * 0.6, t) },
+  'draw.roll': { cd: 3000, pri: true, vol: 0.7, play: (e, t, v) => e.drumroll(t, v, 4.9) },
+  'draw.win': { cd: 2000, pri: true, vol: 1, play: (e, t, v) => (e.noise(0.5, v * 0.5, t, 5000, 'highpass'), e.fanfare(t, v), e.fanfare(t + 1, v * 0.7)) },
+  'tree.orn': { cd: 200, vol: 0.5, play: (e, t, v) => e.arp([1319, 1568, 2093], 0.09, 'sine', v, t, 0.5) },
+  'tree.up': { cd: 60, vol: 0.4, play: (e, t, v) => e.tone(1047 + Math.random() * 900, 0.4, 'sine', v, t) },
+  'fw.up': { cd: 100, vol: 0.3, play: (e, t, v) => e.tone(400, 0.7, 'sine', v, t, 1500) },
+  'fw.boom': { cd: 90, vol: 0.6, play: (e, t, v) => (e.tone(90, 0.5, 'sine', v, t, 34), e.noise(0.9, v * 0.45, t + 0.04, 3600, 'bandpass', 800)) },
+  'crowd': { cd: 1500, pri: true, vol: 0.5, play: (e, t, v) => { for (let i = 0; i < 46; i++) e.noise(0.03, v * (0.3 + Math.random() * 0.5), t + Math.random() * 2.6, 1500 + Math.random() * 1600, 'bandpass'); } },
   'ui.tap': { cd: 60, vol: 0.5, play: (e, t, v) => e.tone(1200, 0.04, 'square', v * 0.5, t) },
   'ui.open': { cd: 120, vol: 0.6, play: (e, t, v) => e.arp([660, 880], 0.045, 'triangle', v, t, 0.08) },
   'ui.close': { cd: 120, vol: 0.5, play: (e, t, v) => e.arp([880, 587], 0.045, 'triangle', v, t, 0.08) },
@@ -50,9 +81,6 @@ const SFX: Record<string, SfxDef> = {
   'ui.notice': { cd: 800, pri: true, vol: 0.8, play: (e, t, v) => e.arp([784, 988, 1175], 0.09, 'triangle', v, t, 0.25) },
   'ui.join': { cd: 900, vol: 0.35, play: (e, t, v) => e.arp([1047, 1319], 0.06, 'sine', v, t, 0.12) },
   // 게시판
-  'board.post': { cd: 400, vol: 0.6, play: (e, t, v) => (e.noise(0.12, v * 0.5, t, 2400, 'bandpass'), e.arp([784, 1047], 0.07, 'triangle', v, t + 0.06, 0.12)) },
-  'board.like': { cd: 150, vol: 0.6, play: (e, t, v) => e.tone(1047, 0.12, 'sine', v, t, 1568) },
-  'board.comment': { cd: 300, vol: 0.5, play: (e, t, v) => e.arp([880, 1175], 0.05, 'sine', v, t, 0.1) },
   'chat.recv': { cd: 350, vol: 0.25, play: (e, t, v) => e.tone(1568, 0.05, 'sine', v, t) },
   // 캐릭터
   emote: { cd: 120, vol: 0.45, play: (e, t, v) => e.tone(880, 0.09, 'sine', v, t, 1320) },
@@ -69,48 +97,14 @@ const SFX: Record<string, SfxDef> = {
   'food.buy': { cd: 200, vol: 0.6, play: (e, t, v) => e.arp([1319, 1568, 2093], 0.05, 'square', v * 0.4, t, 0.08) },
   'food.eat': { cd: 250, vol: 0.5, play: (e, t, v) => [0, 0.14, 0.28].forEach((d) => e.noise(0.05, v, t + d, 700, 'lowpass')) },
   // 놀이터 · 온천
-  'ride.swing': { cd: 400, vol: 0.4, play: (e, t, v) => e.tone(420, 0.25, 'triangle', v * 0.5, t, 380) },
-  'ride.push': { cd: 200, vol: 0.5, play: (e, t, v) => e.tone(260, 0.12, 'square', v * 0.5, t, 520) },
-  'ride.slide': { cd: 300, vol: 0.55, play: (e, t, v) => e.tone(1400, 0.7, 'triangle', v * 0.6, t, 300) },
-  'ride.launch': { cd: 300, pri: true, vol: 0.7, play: (e, t, v) => (e.tone(300, 0.35, 'square', v * 0.5, t, 1400), e.noise(0.08, v * 0.6, t + 0.4, 600, 'lowpass')) },
-  'ride.seesaw': { cd: 300, vol: 0.45, play: (e, t, v) => e.tone(220, 0.08, 'square', v * 0.5, t, 160) },
-  'ride.spring': { cd: 300, vol: 0.5, play: (e, t, v) => e.tone(220, 0.3, 'sine', v, t, 660, 12) },
   'bath.in': { cd: 300, vol: 0.55, play: (e, t, v) => (e.noise(0.35, v, t, 900, 'lowpass', 300), e.tone(600, 0.15, 'sine', v * 0.3, t + 0.1, 300)) },
   'bath.out': { cd: 300, vol: 0.45, play: (e, t, v) => e.noise(0.2, v, t, 1400, 'bandpass') },
   // 벤치 · 테이블
   sit: { cd: 200, vol: 0.45, play: (e, t, v) => (e.noise(0.05, v * 0.6, t, 500, 'lowpass'), e.tone(392, 0.07, 'triangle', v * 0.4, t)) },
   stand: { cd: 200, vol: 0.4, play: (e, t, v) => e.tone(392, 0.07, 'triangle', v * 0.4, t, 523) },
-  'table.full': { cd: 600, vol: 0.5, play: (e, t, v) => e.arp([440, 440], 0.1, 'square', v * 0.4, t, 0.06) },
   // 숨바꼭질
-  'hs.start': { cd: 500, pri: true, vol: 0.8, play: (e, t, v) => e.arp([523, 392, 523, 784], 0.12, 'square', v * 0.5, t, 0.12) },
-  'hs.search': { cd: 500, pri: true, vol: 0.8, play: (e, t, v) => e.arp([659, 784, 1047], 0.1, 'square', v * 0.5, t, 0.16) },
-  'hs.found': { cd: 500, pri: true, vol: 0.9, play: (e, t, v) => e.fanfare(t, v) },
-  'hs.fail': { cd: 500, pri: true, vol: 0.7, play: (e, t, v) => e.arp([523, 440, 349], 0.16, 'triangle', v, t, 0.25) },
-  'hs.tick': { cd: 700, pri: true, vol: 0.5, play: (e, t, v) => e.tone(1760, 0.04, 'square', v * 0.5, t) },
   // 가챠 · 행운 추첨 · 시상식
-  'stage.ready': { cd: 500, pri: true, vol: 0.7, play: (e, t, v) => e.arp([392, 523, 659], 0.09, 'triangle', v, t, 0.15) },
-  'stage.drop': { cd: 300, vol: 0.6, play: (e, t, v) => (e.tone(660, 0.18, 'square', v * 0.5, t, 220), e.noise(0.06, v * 0.6, t + 0.18, 900, 'lowpass')) },
-  'stage.tick': { cd: 50, vol: 0.4, play: (e, t, v) => e.tone(1200, 0.03, 'square', v * 0.5, t) },
-  'stage.roll': { cd: 800, pri: true, vol: 0.6, play: (e, t, v) => e.drumroll(t, v, 1.2) },
-  'stage.reveal': { cd: 500, pri: true, vol: 1, play: (e, t, v) => (e.noise(0.25, v * 0.6, t, 5000, 'highpass'), e.fanfare(t + 0.05, v)) },
-  'award.reveal': { cd: 400, pri: true, vol: 0.9, play: (e, t, v) => (e.tone(98, 0.3, 'sine', v, t, 60), e.arp([784, 988, 1319], 0.08, 'square', v * 0.45, t + 0.1, 0.25)) },
-  'egg.found': { cd: 500, pri: true, vol: 0.8, play: (e, t, v) => e.arp([1047, 1319, 1568, 2093], 0.07, 'sine', v, t, 0.18) },
   // 레이드
-  'raid.count': { cd: 600, pri: true, vol: 0.7, play: (e, t, v) => e.tone(880, 0.12, 'square', v * 0.5, t) },
-  'raid.go': { cd: 600, pri: true, vol: 0.9, play: (e, t, v) => (e.tone(1760, 0.3, 'square', v * 0.5, t), e.noise(0.3, v * 0.5, t, 3000, 'highpass')) },
-  'raid.atk': { cd: 70, vol: 0.35, play: (e, t, v) => e.noise(0.05, v, t, 2400, 'bandpass') },
-  'raid.hit': { cd: 120, vol: 0.6, play: (e, t, v) => (e.tone(160, 0.12, 'square', v * 0.6, t, 70), e.noise(0.08, v * 0.5, t, 800, 'lowpass')) },
-  'raid.down': { cd: 200, pri: true, vol: 0.7, play: (e, t, v) => e.tone(523, 0.45, 'square', v * 0.5, t, 130) },
-  'raid.help': { cd: 600, pri: true, vol: 0.8, play: (e, t, v) => e.arp([988, 784, 988, 784], 0.08, 'square', v * 0.5, t, 0.07) },
-  'raid.revive': { cd: 200, pri: true, vol: 0.8, play: (e, t, v) => e.arp([523, 659, 784, 1047], 0.06, 'triangle', v, t, 0.12) },
-  'raid.evade': { cd: 150, vol: 0.45, play: (e, t, v) => e.noise(0.12, v, t, 4000, 'highpass', 1500) },
-  'raid.warn': { cd: 900, pri: true, vol: 0.75, play: (e, t, v) => e.arp([880, 0, 880], 0.12, 'square', v * 0.5, t, 0.09) },
-  'raid.boom': { cd: 150, vol: 0.7, play: (e, t, v) => (e.tone(110, 0.4, 'sine', v, t, 40), e.noise(0.35, v * 0.7, t, 500, 'lowpass')) },
-  'raid.coop': { cd: 400, pri: true, vol: 0.7, play: (e, t, v) => e.arp([659, 880, 1319], 0.07, 'triangle', v, t, 0.15) },
-  'raid.shieldOff': { cd: 800, pri: true, vol: 1, play: (e, t, v) => (e.noise(0.5, v * 0.7, t, 2500, 'bandpass', 300), e.arp([392, 523, 784, 1047], 0.08, 'square', v * 0.5, t + 0.2, 0.15)) },
-  'raid.final': { cd: 800, pri: true, vol: 0.9, play: (e, t, v) => e.arp([440, 554, 659, 880], 0.07, 'square', v * 0.55, t, 0.12) },
-  'raid.victory': { cd: 2000, pri: true, vol: 1, play: (e, t, v) => (e.tone(55, 0.8, 'sine', v, t, 30), e.noise(0.8, v * 0.8, t, 1200, 'lowpass'), e.fanfare(t + 0.6, v)) },
-  'raid.defeat': { cd: 2000, pri: true, vol: 0.8, play: (e, t, v) => e.arp([392, 349, 311, 262], 0.22, 'triangle', v, t, 0.35) },
 };
 export type SfxName = keyof typeof SFX | string;
 
@@ -133,16 +127,16 @@ interface TrackDef {
   seed: number;
 }
 const TRACKS: Record<TrackId, TrackDef> = {
-  azit: { bpm: 96, prog: [[60, 'M'], [57, 'm'], [53, 'M'], [55, 'M']], lead: 'triangle', leadVol: 0.5, bass: [0, 6, 8, 14], drums: 'k...h...k.k.h...', density: 0.45, octave: 12, seed: 3 },
-  hsHide: { bpm: 112, prog: [[57, 'm'], [57, 'm'], [53, 'M'], [52, 'M']], lead: 'square', leadVol: 0.28, bass: [0, 3, 8, 11], drums: 'h.h.h.h.h.h.h.hh', density: 0.3, octave: 12, seed: 11 },
-  hsSearch: { bpm: 138, prog: [[50, 'm'], [53, 'M'], [48, 'M'], [57, 'm']], lead: 'square', leadVol: 0.3, bass: [0, 2, 4, 6, 8, 10, 12, 14], drums: 'k.h.s.h.k.k.s.hh', density: 0.6, octave: 12, seed: 23 },
-  stage: { bpm: 124, prog: [[53, 'M'], [55, 'M'], [57, 'm'], [52, 'M']], lead: 'square', leadVol: 0.25, bass: [0, 4, 8, 12], drums: 'k.h.s.h.k.h.s.hs', density: 0.2, arp: true, octave: 12, seed: 5 },
-  raidLobby: { bpm: 110, prog: [[52, 'm'], [52, 'm'], [48, 'M'], [50, 'M']], lead: 'triangle', leadVol: 0.4, bass: [0, 8], drums: 'k.......k...h...', density: 0.2, octave: 12, seed: 31 },
-  raid: { bpm: 148, prog: [[52, 'm'], [48, 'M'], [50, 'M'], [47, 'm']], lead: 'square', leadVol: 0.3, bass: [0, 2, 4, 6, 8, 10, 12, 14], drums: 'k.h.s.h.k.k.s.h.', density: 0.65, octave: 12, seed: 41 },
-  raidShield: { bpm: 156, prog: [[52, 'm'], [53, 'M'], [52, 'm'], [47, 'M']], lead: 'sawtooth', leadVol: 0.18, bass: [0, 1, 4, 6, 8, 9, 12, 14], drums: 'k.hsk.hsk.hsk.ss', density: 0.7, arp: true, octave: 12, seed: 43 },
-  raidFinal: { bpm: 170, prog: [[52, 'm'], [52, 'm'], [53, 'M'], [55, 'M']], lead: 'square', leadVol: 0.32, bass: [0, 2, 4, 6, 8, 10, 12, 14], drums: 'kskskskskskskss', density: 0.85, arp: true, octave: 12, seed: 47 },
-  victory: { bpm: 120, prog: [[60, 'M'], [65, 'M'], [67, 'M'], [60, 'M']], lead: 'square', leadVol: 0.3, bass: [0, 4, 8, 12], drums: 'k...s...k.k.s...', density: 0.55, octave: 12, seed: 7 },
-  awards: { bpm: 100, prog: [[55, 'M'], [60, 'M'], [62, 'M'], [55, 'M']], lead: 'triangle', leadVol: 0.45, bass: [0, 4, 8, 12], drums: 'k.s.k.s.k.s.ksss', density: 0.4, octave: 12, seed: 13 },
+  village: { bpm: 84, prog: [[60, 'M'], [57, 'm'], [65, 'M'], [55, 'M'], [60, 'M'], [64, 'm'], [65, 'M'], [55, 'M']], lead: 'triangle', leadVol: 0.46, bass: [0, 6, 10], drums: '....h.......h...', density: 0.36, arp: true, octave: 12, seed: 17 },
+  campfire: { bpm: 70, prog: [[57, 'm'], [65, 'M'], [60, 'M'], [55, 'M']], lead: 'triangle', leadVol: 0.4, bass: [0, 8], drums: '................', density: 0.3, arp: true, octave: 12, seed: 29 },
+  gallery: { bpm: 92, prog: [[65, 'M'], [67, 'M'], [64, 'm'], [57, 'm']], lead: 'sine', leadVol: 0.5, bass: [0, 8], drums: '....h.......h.h.', density: 0.3, octave: 12, seed: 8 },
+  night: { bpm: 66, prog: [[50, 'm'], [46, 'M'], [43, 'm'], [45, 'M']], lead: 'triangle', leadVol: 0.34, bass: [0, 7, 8], drums: '........h.......', density: 0.2, octave: 12, seed: 37 },
+  game: { bpm: 132, prog: [[60, 'M'], [65, 'M'], [57, 'm'], [67, 'M']], lead: 'square', leadVol: 0.24, bass: [0, 4, 8, 12], drums: 'k.h.s.h.k.h.s.hh', density: 0.5, octave: 12, seed: 23 },
+  calm: { bpm: 76, prog: [[60, 'M'], [64, 'm'], [65, 'M'], [65, 'm']], lead: 'sine', leadVol: 0.5, bass: [0, 8], drums: '................', density: 0.28, arp: true, octave: 12, seed: 51 },
+  lucky: { bpm: 118, prog: [[57, 'm'], [57, 'm'], [53, 'M'], [55, 'M']], lead: 'square', leadVol: 0.2, bass: [0, 2, 4, 6, 8, 10, 12, 14], drums: 'k.h.k.h.k.h.k.hh', density: 0.2, octave: 12, seed: 5 },
+  award: { bpm: 112, prog: [[60, 'M'], [65, 'M'], [67, 'M'], [60, 'M']], lead: 'square', leadVol: 0.24, bass: [0, 4, 8, 12], drums: 'k...s...k.k.s...', density: 0.5, octave: 12, seed: 7 },
+  ending: { bpm: 62, prog: [[65, 'M'], [60, 'M'], [62, 'm'], [57, 'm'], [58, 'M'], [65, 'M'], [55, 'm'], [60, 'M']], lead: 'sine', leadVol: 0.55, bass: [0, 8], drums: '................', density: 0.32, arp: true, octave: 12, seed: 61 },
+  finale: { bpm: 80, prog: [[65, 'M'], [60, 'M'], [62, 'm'], [58, 'M']], lead: 'triangle', leadVol: 0.55, bass: [0, 4, 8, 12], drums: 'k...h...s...h...', density: 0.5, arp: true, octave: 12, seed: 71 },
 };
 
 /** 시드 고정 난수 (같은 곡은 항상 같은 멜로디) */
@@ -210,7 +204,7 @@ export class Engine {
     this.role = role;
     this.s = { ...DEFAULTS[role] };
     try {
-      const raw = localStorage.getItem(`azit.snd.${role}`);
+      const raw = localStorage.getItem(`level.snd.${role}`);
       if (raw) this.s = { ...this.s, ...JSON.parse(raw) };
     } catch {
       /* 기본값 사용 */
@@ -246,7 +240,7 @@ export class Engine {
   }
   private save() {
     try {
-      localStorage.setItem(`azit.snd.${this.role}`, JSON.stringify(this.s));
+      localStorage.setItem(`level.snd.${this.role}`, JSON.stringify(this.s));
     } catch {
       /* 저장 실패해도 이번 화면에서는 적용 */
     }
@@ -528,7 +522,7 @@ export class Engine {
       if (dr === 'h') this.noise(0.03, 0.25, t, 7000, 'highpass');
       if (d.arp && s % 2 === 0) {
         const tones = [0, q === 'M' ? 4 : 3, 7, 12];
-        this.tone(midi(root + 12 + tones[(s / 2) % 4]), sd * 1.5, 'square', 0.18, t);
+        this.tone(midi(root + 12 + tones[(s / 2) % 4]), sd * 2.4, d.bpm < 100 ? 'sine' : 'square', d.bpm < 100 ? 0.3 : 0.16, t);
       }
       const m = sq.melody[step % sq.melody.length];
       if (m !== null) this.tone(midi(m), sd * 1.9, d.lead, d.leadVol, t);
@@ -588,8 +582,8 @@ export function initSound(role: SoundRole) {
   if (import.meta.env.DEV) (window as unknown as { __snd: Engine }).__snd = engine; // 개발 점검용
   return engine;
 }
-export function sound(): Engine | null {
-  return engine;
+export function sound(): Engine {
+  return engine ?? initSound('player');
 }
 /** 효과음 바로 재생 (엔진이 없거나 꺼져 있으면 무시) */
 export function sfx(name: SfxName, opt?: { at?: { x: number; y: number }; vol?: number }) {

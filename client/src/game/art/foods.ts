@@ -6,7 +6,7 @@
 import type { FoodId } from '../../../../shared/protocol';
 import { PixelCanvas } from './pixel';
 
-const OUT = '#3d3047';
+const OUT = '#1d2430';
 export const FOOD_SIZE = 12;
 
 /**
@@ -66,47 +66,52 @@ function drawSumung(pc: PixelCanvas) {
     pc.set(x, y, c);
 }
 
-function drawTakoyaki(pc: PixelCanvas) {
-  for (let y = 8; y <= 10; y++) pc.hline(1 + (y - 8), 10 - (y - 8), y, y === 8 ? '#fff6e4' : '#efdcc0');
-  const ball = (cx: number, cy: number) =>
-    pc.circle(cx, cy, 2.2, (dx, dy) => (dx + dy > 0.5 ? '#a8652f' : dx + dy < -0.7 ? '#e8b073' : '#c98a4e'));
-  ball(3.5, 6.5);
-  ball(8.5, 6.5);
-  ball(6, 5);
-  pc.hline(2, 9, 5, '#6b3a2a');
-  pc.set(3, 5, '#ffffff');
-  pc.set(5, 4, '#ffffff');
-  pc.set(8, 5, '#ffffff');
-  pc.set(6, 4, '#7fc76b');
-  pc.line(9, 1, 10, 4, '#e9c79a');
+function rows(pc: PixelCanvas, r: string[], C: Record<string, string>) {
+  r.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) if (C[row[x]]) pc.set(x, y, C[row[x]]);
+  });
 }
 
-function drawIcecream(pc: PixelCanvas) {
-  for (let y = 6; y <= 11; y++) {
-    const half = Math.max(0, (11 - y) * 0.5);
-    for (let x = Math.round(6 - half); x <= Math.round(6 + half - 0.5); x++) pc.set(x, y, (x + y) % 2 ? '#e8b064' : '#d39445');
-  }
-  pc.circle(6, 6, 2.8, (dx, dy) => (dx + dy > 0.6 ? '#5cbb98' : '#8fe0c0'));
-  pc.circle(6, 3.4, 2.5, (dx, dy) => (dx + dy > 0.6 ? '#f08aa8' : '#ffb7cb'));
-  pc.set(5, 2, '#ffffff');
-  pc.set(7, 0, '#ff5a6a');
-  pc.set(7, 1, '#e8475a');
+/** 머그컵 코코아 + 마시멜로 */
+function drawCocoa(pc: PixelCanvas) {
+  rows(pc, ['', '', '', '..wWkww.....', '.ckkkwwkc...', '.cccccccCcc.', '.cccsccCC.c.', '.ccsssccC.c.', '.cccsccCCcc.', '.ccccccCC...', '..ccccCC....'], {
+    c: '#b5483f', C: '#8a332e', s: '#f1e8d8', k: '#6b4130', w: '#fff6ec', W: '#ffffff',
+  });
 }
-
-function drawHotdog(pc: PixelCanvas) {
-  pc.vline(6, 8, 11, '#e9c79a');
-  pc.ellipse(6, 5, 2.8, 4.4, (dx, dy) => (dx > 0.45 ? '#c98a3a' : dx < -0.5 ? '#f3c470' : '#e0a548'));
-  for (const [x, y] of [
-    [5, 3],
-    [7, 6],
-    [5, 7],
-  ])
-    pc.set(x, y, '#f7d998');
-  pc.set(5, 2, '#e84a4a');
-  pc.set(6, 3, '#e84a4a');
-  pc.set(7, 4, '#e84a4a');
-  pc.set(6, 5, '#e84a4a');
-  pc.set(5, 6, '#e84a4a');
+function drawSweetPotato(pc: PixelCanvas) {
+  rows(pc, ['', '', '.......ppp..', '.....pppqqp.', '...yyppqqqp.', '..yyYyppqqp.', '.yYyyyypqq..', '.yyyYyyyq...', '.yyyyyyo....', '..yyyyo.....', '...ooo......'], {
+    p: '#8e4a5e', q: '#6f3649', y: '#f5c451', Y: '#ffe596', o: '#d99a34',
+  });
+}
+/** 종이컵 + 어묵 꼬치 */
+function drawEomuk(pc: PixelCanvas) {
+  rows(pc, ['', '.....t......', '..eE.t.eE...', '..Eeeteeo...', '..eoEteEe...', '..eeoteoE...', '.wwwwtwwww..', '.wrrwwrrwW..', '.wwwwwwwwW..', '..wwwwwwW...', '..wwwwwwW...'], {
+    t: '#c79a6c', e: '#f0d09a', E: '#e0b573', o: '#c8925a', w: '#f6efe2', W: '#d6cbb8', r: '#b5483f',
+  });
+}
+/** 진저브레드 */
+function drawCookie(pc: PixelCanvas) {
+  rows(pc, ['', '....bbbb....', '....bkbk....', '....bbbb....', '.bbbwrrwbbb.', '.bbbbbbbbbB.', '....bbgb....', '....bbbb....', '...bbgbbB...', '...wwbbww...', '...bb..bB...'], {
+    b: '#c58450', B: '#9b6238', k: '#4a2f24', w: '#fff6ec', r: '#b5483f', g: '#5d8064',
+  });
+}
+function drawCake(pc: PixelCanvas) {
+  rows(pc, ['', '.....r......', '....rRr.....', '....rrr.....', '..wwwwwwww..', '.wwwwwwwwww.', '.yyyyyyyyyY.', '.yyyyyyyyyY.', '.wrrwwrrwwW.', '.yyyyyyyyyY.', '.yyyyyyyyyY.'], {
+    r: '#c8443e', R: '#f0988a', w: '#fffaf2', W: '#d9ccb6', y: '#f3d08c', Y: '#d8ac62',
+  });
+}
+function drawTangerine(pc: PixelCanvas) {
+  pc.circle(6, 6.6, 4.4, (dx, dy) => (dx + dy > 0.7 ? '#cf7422' : dx + dy < -0.75 ? '#ffc877' : '#ee9638'));
+  pc.set(4, 8, '#cf7422');
+  pc.set(7, 6, '#cf7422');
+  pc.rect(6, 1, 1, 2, '#573b26');
+  pc.rect(7, 1, 3, 2, '#5d8064');
+  pc.set(9, 2, '#42604b');
+}
+function drawRamen(pc: PixelCanvas) {
+  rows(pc, ['........t.t.', '........t.t.', '.......t.t..', '..gyyyWWyy..', '.yYyyWooWyy.', '.bbbbbbbbbb.', '.bBrbbrbbrb.', '.bbrrbrrbrB.', '..bbbbbbbB..', '...bbbbbB...', '....BBBB....'], {
+    t: '#a87b52', g: '#5d8064', y: '#f2d08e', Y: '#d9a65d', W: '#fffaf2', o: '#ee9638', b: '#e9e1d3', B: '#bdb19c', r: '#b5483f',
+  });
 }
 
 function drawBungeo(pc: PixelCanvas) {
@@ -123,24 +128,8 @@ function drawBungeo(pc: PixelCanvas) {
   pc.set(8, 7, '#b8712f');
 }
 
-function drawCotton(pc: PixelCanvas) {
-  pc.vline(6, 7, 11, '#efe4d0');
-  const pink = (dx: number, dy: number) => (dx + dy > 0.6 ? '#f8a6c4' : dx + dy < -0.6 ? '#ffe3ec' : '#ffc1d6');
-  pc.circle(4, 4.5, 2.6, pink);
-  pc.circle(8, 4, 2.8, pink);
-  pc.circle(6, 6, 2.6, pink);
-  pc.circle(6, 2.5, 2.2, pink);
-  pc.set(5, 2, '#ffffff');
-  pc.set(8, 3, '#ffffff');
-}
-
 const DRAW: Record<FoodId, (pc: PixelCanvas) => void> = {
-  sumung: drawSumung,
-  takoyaki: drawTakoyaki,
-  icecream: drawIcecream,
-  hotdog: drawHotdog,
-  bungeo: drawBungeo,
-  cotton: drawCotton,
+  cocoa: drawCocoa, sumung: drawSumung, bungeo: drawBungeo, sweetpotato: drawSweetPotato, eomuk: drawEomuk, cookie: drawCookie, cake: drawCake, tangerine: drawTangerine, ramen: drawRamen,
 };
 
 const cache = new Map<string, HTMLCanvasElement>();

@@ -22,7 +22,7 @@ const HAND: Record<Dir, [number, number, number]> = {
 };
 
 /** 앉았을 때 엉덩이를 좌석 높이에 맞추는 위쪽 이동량 */
-const SIT_LIFT: Record<Seat['kind'], number> = { bench: 7, log: 8, swing: -1, seesaw: 6, spring: 10, table: 7 };
+const SIT_LIFT: Record<Seat['kind'], number> = { bench: 7, log: 8, table: 7 };
 /** 뒤돌아 앉는 통나무(남쪽)는 몸이 통나무 뒤로 살짝 숨도록 덜 올림 */
 const SIT_LIFT_BACK = 6;
 
@@ -36,7 +36,9 @@ type Script = {
 export class Avatar {
   readonly sprite: Phaser.GameObjects.Sprite;
   readonly shadow: Phaser.GameObjects.Image;
-  private ring: Phaser.GameObjects.Image | null = null;
+  private steamAt = 0;
+  /** 게임 방에 들어가 마을에 없음 */
+  gone = false;
   private foodImg: Phaser.GameObjects.Image | null = null;
   private ripple: Phaser.GameObjects.Sprite | null = null;
   private emoteImg: Phaser.GameObjects.Image | null = null;
@@ -74,7 +76,6 @@ export class Avatar {
   private poseUntil = 0;
   private spinTimer: Phaser.Time.TimerEvent | null = null;
   private script: Script | null = null;
-  showTeam = true;
 
   constructor(
     private scene: Phaser.Scene,
@@ -88,7 +89,6 @@ export class Avatar {
     this.texKey = ensureCharacter(scene, info.look);
     this.shadow = scene.add.image(this.x, this.y, 'shadow').setOrigin(0.5, 0.6).setDepth(-4000);
     this.sprite = scene.add.sprite(this.x, this.y, this.texKey, 'd0').setOrigin(0.5, ORIGIN_Y);
-    this.setTeam(info.team);
     this.setFood(info.food ?? null);
     this.setBath(!!info.bath);
     this.setSeat(info.seat ?? null);
@@ -130,24 +130,10 @@ export class Avatar {
     this.sprite.setAlpha(a);
     this.shadow.setAlpha(away ? 0.4 : 1);
     this.foodImg?.setAlpha(a);
-    this.ring?.setAlpha(away ? 0.3 : 0.75);
     if (away && this.moving) {
       this.moving = false;
       this.playAnim();
     }
-  }
-
-  setTeam(team: number) {
-    this.ring?.destroy();
-    this.ring = null;
-    if (team >= 0 && this.scene.textures.exists(`ring-${team}`))
-      this.ring = this.scene.add.image(this.x, this.y, `ring-${team}`).setOrigin(0.5, 0.5).setDepth(-3990).setAlpha(0.75);
-    this.ring?.setVisible(this.showTeam && !this.bath);
-  }
-
-  setShowTeam(v: boolean) {
-    this.showTeam = v;
-    this.ring?.setVisible(v && !this.bath);
   }
 
   // -------------------------------------------------------------- 좌석·놀이기구
@@ -358,7 +344,6 @@ export class Avatar {
       this.sprite.setCrop(0, 0, FRAME_W, BATH_CROP_H);
       this.ripple = this.scene.add.sprite(this.x, this.y, 'ripple', 0).setOrigin(0.5, 0.5).play('ripple');
       this.shadow.setVisible(false);
-      this.ring?.setVisible(false);
       this.foodImg?.setVisible(false);
       this.clearPose();
       this.emit('steam', 3);
@@ -367,7 +352,6 @@ export class Avatar {
       this.ripple?.destroy();
       this.ripple = null;
       this.shadow.setVisible(true);
-      this.ring?.setVisible(this.showTeam);
       this.foodImg?.setVisible(!!this.food && !this.eating && !this.seat);
     }
     this.animKey = '';
@@ -495,7 +479,13 @@ export class Avatar {
     const base = scriptDepth ?? this.rideDepth ?? dy + seatDepth;
     this.sprite.setDepth(base + (this.isSelf ? 0.5 : 0));
     this.shadow.setPosition(dx, dy).setScale(this.jumpY < -3 ? 0.7 : 1);
-    this.ring?.setPosition(dx, dy);
+    // 따뜻한 음식은 김이 모락모락
+    if (this.food && !this.eating && !this.gone && now > this.steamAt && foodDef(this.food)?.warm) {
+      this.steamAt = now + 900 + Math.random() * 700;
+      const [ox, oy] = HAND[this.dir];
+      const st = this.scene.add.image(dx + ox, dy + oy - 11, 'steam').setScale(0.28).setAlpha(0.6).setDepth(8700);
+      this.scene.tweens.add({ targets: st, y: st.y - 9, alpha: 0, scale: 0.6, duration: 1100, onComplete: () => st.destroy() });
+    }
     if (this.ripple) this.ripple.setPosition(dx, dy - 1).setDepth(dy + 0.7);
     if (this.emoteImg) this.emoteImg.setPosition(dx, dy - 24 + this.headLift - (this.seat ? sitLift : 0));
     if (this.foodImg && this.foodImg.visible) {
@@ -510,15 +500,14 @@ export class Avatar {
     }
   }
 
-  /** 숨바꼭질: 관전 화면에서 숨은 운영자를 감춤 */
-  concealed = false;
-  setConcealed(v: boolean) {
-    if (this.concealed === v) return;
-    this.concealed = v;
+  setGone(v: boolean) {
+    if (this.gone === v) return;
+    this.gone = v;
     this.sprite.setVisible(!v);
     this.shadow.setVisible(!v && !this.bath);
-    this.ring?.setVisible(!v);
-    this.foodImg?.setVisible(!v);
+    this.ripple?.setVisible(!v);
+    this.emoteImg?.setVisible(!v);
+    this.foodImg?.setVisible(!v && !!this.food && !this.bath && !this.eating && !this.seat);
   }
 
   destroy() {
@@ -526,7 +515,6 @@ export class Avatar {
     this.clearPose();
     this.sprite.destroy();
     this.shadow.destroy();
-    this.ring?.destroy();
     this.foodImg?.destroy();
     this.ripple?.destroy();
     this.emoteImg?.destroy();

@@ -1,51 +1,42 @@
 /**
  * 메인 광장 씬: 맵 렌더링, 내 캐릭터 이동/전송, 다른 참가자 보간, 카메라,
- * 푸드트럭·온천·게시판 상호작용 감지.
+ * 장소·좌석·온천·음식 상호작용 감지.
  * mode 'player' = 참가자 화면 / 'screen' = 운영자 관전 화면
  */
 import Phaser from 'phaser';
 import { BATH_SPEED, CAMPFIRE_R, MOVE_SPEED, SEAT_RANGE, SEND_HZ, WORLD_H, WORLD_W } from '../../../../shared/constants';
 import type { FxEvent } from '../../../../shared/protocol';
-import { SLIDE_TIMES, SWING, swingAngle, swingSeatOffset } from '../../../../shared/playground';
-import { HS } from '../../../../shared/events';
-import { foodDef } from '../../../../shared/foods';
-import { nearSpot, nearSpringEdge, T, WORLD, zoneAt, type TileType, type Zone } from '../../../../shared/map';
+import { nearSpringEdge, placeAt, T, TREE, WORLD, zoneAt, type Place, type TileType, type Zone } from '../../../../shared/map';
 import type { Dir, FoodId, PlayerInfo } from '../../../../shared/protocol';
 import type { Network } from '../../net/Network';
 import type { WorldStore } from '../../state/WorldStore';
 import type { WorldOverlay } from '../../ui/WorldOverlay';
-import { propTextureKey } from '../art/props';
+import { LIGHT_SCALE } from '../art/ground';
+import { BIG_TREE, ORNAMENTS, propTextureKey } from '../art/props';
 import { Avatar } from '../entities/Avatar';
 import type { InputController } from '../InputController';
-import { registerStaticTextures } from '../textures';
+import { drawTreeDeco, registerStaticTextures } from '../textures';
 
 /** 지금 할 수 있는 상호작용 (HUD 버튼 표시용) */
 export interface InteractState {
-  nearFood: boolean;
+  /** 이용할 수 있는 장소 (전시장·푸드코트·게임 방 …) */
+  place: Place | null;
   nearSpring: boolean;
-  nearBoard: boolean;
   bath: boolean;
   food: FoodId | null;
   eating: boolean;
-  /** 가장 가까운 빈 좌석/놀이기구 */
+  /** 가장 가까운 빈 좌석 */
   seat: { id: string; kind: string; d: number } | null;
   /** 앉아 있는 좌석 */
   seated: { id: string; kind: string } | null;
   /** 근처 4인 테이블이 꽉 참 */
   tableFull: boolean;
-  /** 그네 밀어줄 수 있는 대상 */
-  push: { seat: string; name: string; d: number } | null;
-  nearSlide: number | null;
+  /** 내 자리 앞 테이블에 놓인 음식 */
+  tableFood: FoodId | null;
   inFire: boolean;
   /** 가장 가까운 다른 참가자 */
   player: { id: number; name: string; d: number } | null;
   following: number | null;
-  sliding: boolean;
-  /** 숨바꼭질: 운영자 바로 옆 → '찾았다!!' */
-  findHost: boolean;
-  /** 이스터에그: 비밀 오브젝트 근처 */
-  secret: boolean;
-  /** 숨바꼭질 등으로 조작이 멈춤 */
   frozen: boolean;
 }
 
@@ -57,7 +48,7 @@ export interface GameContext {
   input?: InputController;
   onZoneChange?: (zone: Zone | null) => void;
   onInteract?: (s: InteractState) => void;
-  onBoardTap?: () => void;
+  onPlaceTap?: (p: Place) => void;
   onPlayerTap?: (id: number) => void;
   /** 관전 화면: 추적 대상이 사라졌을 때 */
   onTrackLost?: () => void;
@@ -70,24 +61,7 @@ const SEP_RADIUS = 9;
 
 /** 조작이 멈췄을 때 (버튼 없음) */
 const FROZEN_STATE: InteractState = {
-  nearFood: false,
-  nearSpring: false,
-  nearBoard: false,
-  bath: false,
-  food: null,
-  eating: false,
-  seat: null,
-  seated: null,
-  push: null,
-  nearSlide: null,
-  inFire: false,
-  player: null,
-  following: null,
-  sliding: false,
-  findHost: false,
-  secret: false,
-  tableFull: false,
-  frozen: true,
+  place: null, nearSpring: false, bath: false, food: null, eating: false, seat: null, seated: null, tableFull: false, tableFood: null, inFire: false, player: null, following: null, frozen: true,
 };
 
 export class WorldScene extends Phaser.Scene {
@@ -102,12 +76,8 @@ export class WorldScene extends Phaser.Scene {
   screenCamMode: ScreenCamMode = 'all';
   trackId: number | null = null;
   private freeCam = { x: WORLD_W / 2, y: WORLD_H / 2, z: 0 };
-  private seesawImg: Phaser.GameObjects.Image | null = null;
-  private springImg: Phaser.GameObjects.Image | null = null;
-  private springAngle = 0;
-  private swingRigs: { id: string; x: number; restY: number; pivotY: number; base: number; seat: Phaser.GameObjects.Image; theta: number }[] = [];
-  private swingGfx: Phaser.GameObjects.Graphics | null = null;
-  private showTeams = true;
+  private tableImgs = new Map<string, Phaser.GameObjects.Image>();
+  private treeGlow: Phaser.GameObjects.Image | null = null;
   /** 이벤트 연출용 카메라 목표 (발견 장면: 운영자 + 발견자). 관전 화면은 기존 관전 카메라가 이 목표를 따라감 */
   private focus: { x: number; y: number }[] | null = null;
   private focusZoom = 0;
@@ -126,7 +96,7 @@ export class WorldScene extends Phaser.Scene {
 
     const cam = this.cameras.main;
     cam.setRoundPixels(true);
-    cam.setBackgroundColor('#86c36a');
+    cam.setBackgroundColor('#1b2433');
     if (this.ctx.mode === 'player') cam.setBounds(0, 0, WORLD_W, WORLD_H);
     this.applyZoom();
     this.scale.on(Phaser.Scale.Events.RESIZE, this.applyZoom, this);
@@ -152,7 +122,7 @@ export class WorldScene extends Phaser.Scene {
         if (patch.bath !== undefined) a.setBath(patch.bath);
         if (patch.food !== undefined) a.setFood(patch.food);
         if (patch.seat !== undefined) a.setSeat(patch.seat);
-        if (patch.team !== undefined) a.setTeam(patch.team);
+        if (patch.game !== undefined) a.setGone(!!patch.game);
         if (patch.x !== undefined && patch.y !== undefined) {
           const fromX = a.x;
           const fromY = a.y;
@@ -178,12 +148,12 @@ export class WorldScene extends Phaser.Scene {
         if (kind === 'dance') this.dancePuff(a);
       }),
       store.on('fx', (ev) => this.playFx(ev)),
-      store.on('display', (d) => {
-        this.showTeams = !d.hideTeams;
-        for (const a of this.avatars.values()) a.setShowTeam(this.showTeams);
-      }),
+      store.on('table', () => this.drawTableFood()),
+      store.on('event', (e, p) => e.wishes !== p.wishes && this.lightTree(e.wishes)),
     );
     this.rebuildAvatars();
+    this.drawTableFood();
+    this.lightTree(store.ev.wishes);
 
     this.game.events.on(Phaser.Core.Events.POST_RENDER, this.renderOverlay, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -206,36 +176,42 @@ export class WorldScene extends Phaser.Scene {
         : this.add.image(Math.round(p.x), Math.round(p.y), key);
       obj.setOrigin(0.5, 1).setFlipX(!!p.flip).setDepth(p.flat ? -5000 + p.y : p.y);
       if (p.kind === 'campfire') this.addCampfire(p.x, p.y);
-      if (p.kind === 'portal') this.addPortal(p.x, p.y, obj.depth);
-      if (p.kind === 'lamp' || p.kind === 'lantern') this.addGlow(p.x, p.y - (p.kind === 'lamp' ? 36 : 17), 'glow', 0.3, 0.55);
-      if (p.kind === 'crystal') this.addGlow(p.x, p.y - 10, 'glowViolet', 0.35, 0.5);
+      if (p.kind === 'lamp') this.addGlow(p.x, p.y - 36, 'glow', 0.5, 0.62);
+      if (p.kind === 'lantern') this.addGlow(p.x, p.y - 17, 'glow', 0.45, 0.5);
+      if (p.kind === 'house') for (const dx of [-25, 24]) this.addGlow(p.x + dx, p.y - 20, p.label === 'vr' ? 'glowCold' : 'glow', 0.32, 0.5);
+      if (p.kind === 'stall') this.addGlow(p.x, p.y - 26, 'glow', 0.35, 0.9);
+      if (p.kind === 'expo') this.addGlow(p.x, p.y - 22, 'glowCold', 0.3, 1.4);
+      if (p.kind === 'house' && p.label !== 'vr' && p.label !== 'arena') this.addSmoke(p.x + 23, p.y - 84);
+      if (p.kind === 'bigTree') {
+        this.add.image(p.x, p.y, 'treeDeco').setOrigin(0.5, 1).setDepth(p.y + 0.2);
+        // 장식은 밤 조명 위에서도 또렷하게
+        this.add.image(p.x, p.y, 'treeDeco').setOrigin(0.5, 1).setDepth(8600).setAlpha(0.55).setBlendMode(Phaser.BlendModes.ADD);
+        this.treeGlow = this.addGlow(p.x, p.y - 70, 'glow', 0.2, 2.6);
+        const star = this.add.image(p.x, p.y - BIG_TREE.h + 10, 'treeStar').setDepth(8610);
+        this.tweens.add({ targets: star, scale: 1.12, duration: 1300, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+        this.addGlow(p.x, p.y - BIG_TREE.h + 10, 'glow', 0.6, 0.7);
+      }
       if (p.kind === 'capyBath') {
         // 카피바라가 물속에서 살랑살랑
         this.tweens.add({ targets: obj, y: obj.y + 1, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
       }
-      if (p.kind === 'board' && this.ctx.mode === 'player') {
-        obj.setInteractive({ useHandCursor: true, pixelPerfect: false });
-        this.onTap(obj, () => this.ctx.onBoardTap?.());
-      }
       if (p.kind === 'foodtruck') this.addTruckLights(p.x, p.y);
-      if (p.kind === 'seesaw') {
-        // 시소는 가운데 받침(회전축)을 기준으로 기울어짐
-        this.seesawImg = obj as Phaser.GameObjects.Image;
-        this.seesawImg.setOrigin(0.5, 10 / 22).setY(Math.round(p.y) - 12);
-      }
-      if (p.kind === 'spring') {
-        // 오리 스프링은 바닥을 축으로 좌우로 흔들림
-        this.springImg = obj as Phaser.GameObjects.Image;
-      }
-      if (p.kind === 'swing') this.buildSwingRig(p.x, p.y);
     }
     this.addSpringFx();
-    this.addPetals();
+    this.addSnow();
+    // 밤: 조명 지도를 곱해서 어둡게
+    this.add.image(0, 0, 'night').setOrigin(0).setScale(LIGHT_SCALE).setDepth(8000).setBlendMode(Phaser.BlendModes.MULTIPLY);
+    if (this.ctx.mode === 'player')
+      for (const pl of WORLD.places) {
+        const z = this.add.zone(pl.x, pl.y - 26, 76, 60).setInteractive({ useHandCursor: true });
+        this.onTap(z, () => this.self && Math.hypot(this.self.x - pl.x, this.self.y - pl.y) < pl.r + 50 && this.ctx.onPlaceTap?.(pl));
+        z.setDepth(-1);
+      }
   }
 
   private addGlow(x: number, y: number, key: string, alpha: number, scale: number) {
     const g = this.add.image(x, y, key).setBlendMode(Phaser.BlendModes.ADD).setAlpha(alpha).setScale(scale);
-    g.setDepth(y + 200);
+    g.setDepth(8500);
     this.tweens.add({
       targets: g,
       alpha: alpha * 0.6,
@@ -255,7 +231,7 @@ export class WorldScene extends Phaser.Scene {
       .setBlendMode(Phaser.BlendModes.ADD)
       .setScale(1.5)
       .setAlpha(0.55)
-      .setDepth(y + 300);
+      .setDepth(8500);
     this.tweens.add({ targets: glow, alpha: 0.35, scale: 1.35, duration: 220, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
     this.add
       .particles(x, y - 12, 'ember', {
@@ -268,29 +244,11 @@ export class WorldScene extends Phaser.Scene {
         quantity: 1,
         blendMode: Phaser.BlendModes.ADD,
       })
-      .setDepth(y + 301);
-  }
-
-  private addPortal(x: number, y: number, depth: number) {
-    this.add.sprite(x, y - 5, 'swirl').setOrigin(0.5, 1).setDepth(depth - 0.5).setAlpha(0.95).play('swirl');
-    this.addGlow(x, y - 28, 'glowViolet', 0.45, 1.3);
-    this.add
-      .particles(x, y - 24, 'sparkle', {
-        lifespan: 1600,
-        speedY: { min: -14, max: -5 },
-        speedX: { min: -10, max: 10 },
-        scale: { start: 0.9, end: 0 },
-        alpha: { start: 0.9, end: 0 },
-        x: { min: -16, max: 16 },
-        y: { min: -10, max: 14 },
-        frequency: 260,
-        blendMode: Phaser.BlendModes.ADD,
-      })
-      .setDepth(y + 301);
+      .setDepth(8520);
   }
 
   private addTruckLights(x: number, y: number) {
-    this.addGlow(x - 6, y - 42, 'glowWarm', 0.22, 1.1);
+    this.addGlow(x - 8, y - 36, 'glow', 0.42, 1.5);
   }
 
   /** 온천 김 + 반짝임 */
@@ -335,22 +293,62 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  /** 바람에 날리는 꽃잎 — 분위기용, 가볍게 */
-  private addPetals() {
+  /** 내리는 눈 */
+  private addSnow() {
+    const low = this.ctx.mode === 'player' && (navigator.hardwareConcurrency ?? 8) <= 4;
+    for (const [key, scale, speed, freq] of [['mote', 1, 13, 55], ['mote2', 1, 20, 130]] as [string, number, number, number][])
+      this.add
+        .particles(0, 0, key, {
+          x: { min: -60, max: WORLD_W },
+          y: { min: -80, max: WORLD_H - 20 },
+          lifespan: 7000,
+          speedX: { min: 3, max: 10 },
+          speedY: { min: speed, max: speed + 10 },
+          alpha: { onEmit: () => 0, onUpdate: (_p: unknown, _k: string, t: number) => Math.min(1, Math.sin(t * Math.PI) * 1.8) * 0.9 },
+          scale,
+          frequency: low ? freq * 2 : freq,
+          quantity: 2,
+          advance: 7000,
+        })
+        .setDepth(9000);
+  }
+
+  /** 굴뚝 연기 */
+  private addSmoke(x: number, y: number) {
     this.add
-      .particles(0, 0, 'mote', {
-        x: { min: 0, max: WORLD_W },
-        y: { min: 40, max: WORLD_H },
-        lifespan: 5000,
-        speedX: { min: 6, max: 16 },
-        speedY: { min: 2, max: 8 },
-        alpha: { onEmit: () => 0, onUpdate: (_p: unknown, _k: string, t: number) => Math.sin(t * Math.PI) * 0.85 },
-        tint: [0xffd3e0, 0xfff6c8, 0xffffff],
-        scale: { min: 1, max: 2 },
-        frequency: 400,
-        quantity: 1,
-      })
-      .setDepth(9000);
+      .particles(x, y, 'steam', { lifespan: 3600, speedY: { min: -12, max: -7 }, speedX: { min: 1, max: 6 }, scale: { start: 0.5, end: 1.9 }, alpha: { start: 0.3, end: 0 }, frequency: 620 })
+      .setDepth(7900);
+  }
+
+  /** 메시지 한 장마다 트리 장식 하나 */
+  private lightTree(n: number) {
+    drawTreeDeco(this, Math.min(n, ORNAMENTS.length));
+    const a = 0.16 + Math.min(1, n / 60) * 0.3;
+    if (this.treeGlow) {
+      this.tweens.killTweensOf(this.treeGlow);
+      this.tweens.add({ targets: this.treeGlow, alpha: { from: a, to: a * 0.6 }, duration: 1900, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+    }
+  }
+
+  private drawTableFood() {
+    const t = this.ctx.store.tableFood;
+    for (const [id, img] of this.tableImgs)
+      if (!t[id]) {
+        img.destroy();
+        this.tableImgs.delete(id);
+      }
+    for (const [id, food] of Object.entries(t)) {
+      const seat = WORLD.seats.find((x) => x.id === id);
+      if (!seat) continue;
+      const key = `food-${food}`;
+      const old = this.tableImgs.get(id);
+      if (old) {
+        old.setTexture(key);
+        continue;
+      }
+      const top = seat.dir === 0;
+      this.tableImgs.set(id, this.add.image(seat.x, seat.y + (top ? 8 : -17), key).setOrigin(0.5, 1).setDepth(seat.y + (top ? 30 : 0) + 0.5 + (top ? 0 : 1)));
+    }
   }
 
   // -------------------------------------------------------------- 참가자
@@ -371,7 +369,7 @@ export class WorldScene extends Phaser.Scene {
     const isSelf = info.id === this.ctx.store.selfId;
     const a = new Avatar(this, info, isSelf, (_kind, text) => this.ctx.overlay.bubble(info.id, text));
     this.avatars.set(info.id, a);
-    a.setShowTeam(this.showTeams);
+    a.setGone(!!info.game);
     this.ctx.overlay.upsert(info, isSelf);
     if (!isSelf && this.ctx.mode === 'player') {
       a.sprite.setInteractive({ useHandCursor: true });
@@ -417,8 +415,7 @@ export class WorldScene extends Phaser.Scene {
       if (forced > 0) cam.setZoom(forced);
     } else {
       // 관전 화면: 위쪽 제목/인원 카드 아래에 맵이 오도록 뷰포트를 내림
-      const top = h > 600 ? 108 : 86;
-      cam.setViewport(0, top, w, Math.max(100, h - top - 8));
+      cam.setViewport(0, 0, w, h);
       cam.setZoom(this.fitZoom());
       cam.centerOn(WORLD_W / 2, WORLD_H / 2);
     }
@@ -426,7 +423,7 @@ export class WorldScene extends Phaser.Scene {
 
   private fitZoom() {
     const cam = this.cameras.main;
-    return Math.min(cam.width / WORLD_W, cam.height / WORLD_H) * 0.99;
+    return Math.max(cam.width / WORLD_W, cam.height / WORLD_H);
   }
 
   private updateScreenCamera(dt: number) {
@@ -466,7 +463,7 @@ export class WorldScene extends Phaser.Scene {
       let maxX = -Infinity;
       let maxY = -Infinity;
       for (const a of this.avatars.values()) {
-        if (a.away) continue;
+        if (a.away || a.gone) continue;
         minX = Math.min(minX, a.x);
         maxX = Math.max(maxX, a.x);
         minY = Math.min(minY, a.y - 16);
@@ -537,7 +534,7 @@ export class WorldScene extends Phaser.Scene {
 
   /** 별·종이 폭죽 */
   celebrate(x: number, y: number) {
-    const colors = [0xff6b6b, 0xffcb3d, 0x62c46a, 0x5aa3f0, 0xa98bf0, 0xff8fc0, 0xffffff];
+    const colors = [0xd9a65d, 0xb5483f, 0x7d9fc0, 0xf1e8d8, 0x5d8064, 0xffffff];
     for (let i = 0; i < 46; i++) {
       const c = colors[i % colors.length];
       const star = i % 6 === 0;
@@ -583,8 +580,6 @@ export class WorldScene extends Phaser.Scene {
     // 2) 내 캐릭터: 입력 → 충돌 → 전송
     if (this.self) this.updateSelf(dt);
 
-    this.updateRides();
-
     // 3) 겹침 완화 (시각적)
     this.separate(dt);
     for (const [id, a] of this.avatars) {
@@ -596,10 +591,6 @@ export class WorldScene extends Phaser.Scene {
     else if (this.focus) this.updatePlayerFocus(dt);
     else this.focusZoom = 0;
 
-    // 관전 화면: 수색 중에는 숨은 운영자를 비추지 않음 (빔프로젝터로 위치가 드러나지 않게)
-    const hs = store.hs;
-    const conceal = this.ctx.mode === 'screen' && hs.phase === 'searching' ? hs.hostId : null;
-    for (const [id, a] of this.avatars) a.setConcealed(id === conceal);
   }
 
   private updateSelf(dt: number) {
@@ -612,7 +603,7 @@ export class WorldScene extends Phaser.Scene {
       if (raw.x || raw.y) this.ctx.net.socket.emit('unfollow');
       else {
         const t = this.avatars.get(followId);
-        if (!t || t.bath || Math.hypot(t.x - self.x, t.y - self.y) > 260) this.ctx.net.socket.emit('unfollow');
+        if (!t || t.bath || t.gone || Math.hypot(t.x - self.x, t.y - self.y) > 260) this.ctx.net.socket.emit('unfollow');
         else {
           const ddx = t.x - self.x;
           const ddy = t.y - self.y;
@@ -631,7 +622,7 @@ export class WorldScene extends Phaser.Scene {
 
     // 다른 캐릭터와 너무 붙으면 살짝 밀려남
     for (const a of this.avatars.values()) {
-      if (a === self || a.away || a.bath !== self.bath) continue;
+      if (a === self || a.away || a.gone || a.bath !== self.bath) continue;
       const ox = self.x - a.x;
       const oy = self.y - a.y;
       const d = Math.hypot(ox, oy);
@@ -676,16 +667,16 @@ export class WorldScene extends Phaser.Scene {
 
     // 상호작용 가능 여부 (바뀔 때만 HUD 에 알림)
     const st: InteractState = frozen ? FROZEN_STATE : {
-      nearFood: !self.bath && nearSpot(WORLD.spots.foodtruck, self.x, self.y),
-      nearSpring: !self.bath && nearSpringEdge(self.x, self.y),
-      nearBoard: !self.bath && nearSpot(WORLD.spots.board, self.x, self.y),
+      place: self.bath || self.seat ? null : placeAt(self.x, self.y)?.place ?? null,
+      nearSpring: !self.bath && !self.seat && nearSpringEdge(self.x, self.y),
       bath: self.bath,
       food: self.food,
       eating: self.eating,
+      frozen: false,
       ...this.nearbyInfo(self),
     };
     // 거리(소수점)는 매 프레임 바뀌므로 비교에서 빼고 4px 단위로만 (버튼 DOM 이 계속 바뀌면 휴대폰 터치가 씹힘)
-    const key = JSON.stringify(st, (k, v) => (k === 'd' || k === 'nearSlide') && typeof v === 'number' ? Math.round(v / 4) : v);
+    const key = JSON.stringify(st, (k, v) => (k === 'd' && typeof v === 'number' ? Math.round(v / 6) : k === 'place' ? v?.id ?? null : v));
     if (key !== this.interactKey) {
       this.interactKey = key;
       this.ctx.onInteract?.(st);
@@ -745,158 +736,36 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
-  /** 근처 좌석·놀이기구·참가자 판정 */
+  /** 근처 좌석·참가자 판정 */
   private nearbyInfo(self: Avatar) {
     const store = this.ctx.store;
-    const occupied = new Map<string, PlayerInfo>();
-    for (const e of store.players.values()) if (e.info.seat) occupied.set(e.info.seat, e.info);
+    const occupied = new Set<string>();
+    for (const e of store.players.values()) if (e.info.seat) occupied.add(e.info.seat);
     let seat: InteractState['seat'] = null;
-    let push: InteractState['push'] = null;
     let tableNear: string | null = null;
-    if (!self.seat && !self.bath) {
+    if (!self.seat && !self.bath)
       for (const st of WORLD.seats) {
         const d = Math.hypot(self.x - st.x, self.y - st.y);
         if (d > SEAT_RANGE + 6) continue;
-        const who = occupied.get(st.id);
         if (st.kind === 'table') tableNear = st.group;
-        if (!who && (!seat || d < seat.d)) seat = { id: st.id, kind: st.kind, d };
-        if (who && st.kind === 'swing' && who.id !== store.selfId && d < 46 && (!push || d < push.d))
-          push = { seat: st.id, name: who.nickname, d };
+        if (!occupied.has(st.id) && (!seat || d < seat.d)) seat = { id: st.id, kind: st.kind, d };
       }
-      // 그네는 조금 멀리서도 밀 수 있게
-      for (const st of WORLD.seats) {
-        if (st.kind !== 'swing') continue;
-        const who = occupied.get(st.id);
-        const d = Math.hypot(self.x - st.x, self.y - st.y);
-        if (who && who.id !== store.selfId && d < 46 && (!push || d < push.d)) push = { seat: st.id, name: who.nickname, d };
-      }
-    }
-    const sl = WORLD.slide.enter;
-    const ds = Math.hypot(self.x - sl.x, self.y - sl.y);
     const fire = WORLD.spots.campfire;
     let player: InteractState['player'] = null;
-    const hs = store.hs;
-    // 숨바꼭질 중에는 다른 참가자 메뉴(이름이 보임)를 열지 않음
-    if (!store.hsActive)
-      for (const a of this.avatars.values()) {
-        if (a === self || a.away) continue;
-        const d = Math.hypot(a.x - self.x, a.y - self.y);
-        if (d < 64 && (!player || d < player.d)) player = { id: a.info.id, name: a.info.nickname, d };
-      }
-    let findHost = false;
-    if (hs.phase === 'searching' && !hs.paused && hs.hostId !== null && !store.iAmHost && !store.hostAccount && !self.bath) {
-      const h = this.avatars.get(hs.hostId);
-      // 서버는 서버 위치로 다시 확인하므로 화면에서는 조금 여유 있게
-      if (h && Math.hypot(h.x - self.x, h.y - self.y) <= HS.findR - 2) findHost = true;
+    for (const a of this.avatars.values()) {
+      if (a === self || a.away || a.gone) continue;
+      const d = Math.hypot(a.x - self.x, a.y - self.y);
+      if (d < 64 && (!player || d < player.d)) player = { id: a.info.id, name: a.info.nickname, d };
     }
     return {
-      findHost,
-      secret: !store.hsActive && !self.bath && nearSpot(WORLD.spots.secret, self.x, self.y),
       tableFull: !seat && tableNear !== null && WORLD.seats.every((x) => x.group !== tableNear || occupied.has(x.id)),
-      frozen: false,
       seat,
       seated: self.seat ? { id: self.seat.id, kind: self.seat.kind } : null,
-      push,
-      nearSlide: !self.seat && !self.bath && ds < SEAT_RANGE + 6 ? ds : null,
+      tableFood: self.seat ? store.tableFood[self.seat.id] ?? null : null,
       inFire: Math.hypot(self.x - fire.x, self.y - fire.y) <= CAMPFIRE_R,
       player: self.bath ? null : player,
       following: store.self?.followId ?? null,
-      sliding: self.scripted,
     };
-  }
-
-  /** 그네 줄·좌석 (진자) */
-  private buildSwingRig(px: number, py: number) {
-    const pivotY = py - 46 + 6;
-    for (const st of WORLD.seats.filter((x) => x.kind === 'swing')) {
-      const restY = pivotY + SWING.rope;
-      const seat = this.add.image(st.x + 0.5, restY, 'swingSeat').setOrigin(0.5, 0.5).setDepth(py + 1.5);
-      this.swingRigs.push({ id: st.id, x: st.x + 0.5, restY, pivotY, base: py, seat, theta: 0 });
-    }
-    this.swingGfx = this.add.graphics().setDepth(py + 1);
-  }
-
-  /** 그네·시소·스프링 움직임 — 서버 시각 기준이라 모든 화면에서 같은 움직임 */
-  private updateRides() {
-    const now = this.ctx.store.serverNow();
-    const t = now / 1000;
-    const occupants = new Map<string, Avatar>();
-    for (const a of this.avatars.values()) if (a.seat) occupants.set(a.seat.id, a);
-
-    // ---- 그네: 줄과 좌석이 상단 막대를 축으로 흔들리고, 탑승자는 좌석에 붙어 함께 움직임
-    const g = this.swingGfx;
-    g?.clear();
-    for (const rig of this.swingRigs) {
-      const rider = occupants.get(rig.id);
-      const target = swingAngle(this.ctx.store.swings[rig.id], now, !!rider);
-      // 밀기 순간의 위상 변화가 튀지 않도록 아주 짧게 따라감
-      rig.theta += (target - rig.theta) * 0.35;
-      const off = swingSeatOffset(rig.theta);
-      const sy = rig.restY + off.dy;
-      rig.seat.setPosition(rig.x, sy).setScale(off.scale, off.scale * (1 - 0.25 * Math.abs(Math.sin(rig.theta))));
-      if (g) {
-        const half = 3.5 * off.scale;
-        g.lineStyle(1, 0x55526d, 1);
-        g.lineBetween(rig.x - 3.5, rig.pivotY, rig.x - half, sy - 1);
-        g.lineBetween(rig.x + 3.5, rig.pivotY, rig.x + half, sy - 1);
-        g.lineStyle(1, 0xb6bbd0, 1);
-        g.lineBetween(rig.x - 2.5, rig.pivotY, rig.x - half + 1, sy - 1);
-        g.lineBetween(rig.x + 4.5, rig.pivotY, rig.x + half + 1, sy - 1);
-      }
-      if (rider) {
-        rider.rideX = rig.x - rider.x;
-        rider.rideY = off.dy;
-        rider.rideScale = off.scale;
-        rider.rideRot = rig.theta * 0.1;
-        rider.rideDepth = rig.base + 3;
-      }
-    }
-
-    // ---- 시소: 받침을 축으로 기울고, 양 끝에 앉은 사람이 판과 함께 오르내림
-    const s0 = occupants.get('seesaw-0');
-    const s1 = occupants.get('seesaw-1');
-    let rot = 0;
-    if (s0 && s1) rot = Math.sin(t * 2.2) * 0.2;
-    else if (s0) rot = -0.16; // 혼자 앉으면 앉은 쪽이 내려감 (대기)
-    else if (s1) rot = 0.16;
-    if (this.seesawImg) {
-      const cur = this.seesawImg.rotation;
-      this.seesawImg.setRotation(cur + (rot - cur) * 0.2);
-      const r = this.seesawImg.rotation;
-      for (const [a, side] of [
-        [s0, -1],
-        [s1, 1],
-      ] as [Avatar | undefined, number][]) {
-        if (!a) continue;
-        a.rideX = 0;
-        a.rideY = side * 18 * Math.sin(r);
-        a.rideRot = r * 0.6;
-        a.rideDepth = this.seesawImg.depth + 2;
-      }
-    }
-
-    // ---- 스프링 오리: 바닥을 축으로 좌우로 흔들리고, 탑승자도 같은 축으로 함께 기울어짐
-    const sp = occupants.get('spring-0');
-    const targetAng = sp ? Math.sin(t * 4.2) * 0.32 + Math.sin(t * 9) * 0.04 : 0;
-    this.springAngle += (targetAng - this.springAngle) * 0.25;
-    if (this.springImg) {
-      this.springImg.setRotation(this.springAngle);
-      if (sp) {
-        const h = 13; // 바닥 ~ 오리 등 높이
-        sp.rideX = Math.sin(this.springAngle) * h;
-        sp.rideY = h - Math.cos(this.springAngle) * h;
-        sp.rideRot = this.springAngle;
-        sp.rideDepth = this.springImg.depth + 2;
-      }
-    }
-
-    for (const [id, a] of occupants) {
-      if (id.startsWith('bench') || id.startsWith('log') || id.startsWith('table')) {
-        a.rideX = a.rideY = a.rideRot = 0;
-        a.rideScale = 1;
-        a.rideDepth = null;
-      }
-    }
   }
 
   private dancePuff(a: Avatar) {
@@ -908,90 +777,6 @@ export class WorldScene extends Phaser.Scene {
     const from = this.avatars.get(ev.from);
     const to = ev.to !== undefined ? this.avatars.get(ev.to) : undefined;
     const bubble = (id: number, text: string) => this.ctx.overlay.bubble(id, text, 1400);
-    if (ev.kind === 'slide' && from) {
-      const sl = WORLD.slide;
-      const T = SLIDE_TIMES;
-      const total = T.climb + T.wait + T.slide + T.land;
-      const front = 392 + 3; // 미끄럼틀(받침 y=392)보다 앞에 그려서 구조물을 뚫지 않게
-      const ladderX = 720;
-      const rungs = [392, 386, 380, 374, 368, 362, 356];
-      const top = { x: ladderX - 4, y: 355 };
-      const chuteTop = { x: 709, y: 357 };
-      const chuteEnd = { x: 690, y: 388 };
-      from.runScript(total, (u) => {
-        const ms = u * total;
-        if (ms < T.climb) {
-          // 계단 앞 → 한 칸씩 올라감 (뒷모습)
-          const k = ms / T.climb;
-          if (k < 0.12) {
-            const w = k / 0.12;
-            return { x: sl.enter.x + (ladderX - sl.enter.x) * w, y: sl.enter.y + (rungs[0] - sl.enter.y) * w, frame: 'u3', depth: front };
-          }
-          const steps = rungs.length - 1;
-          const f = ((k - 0.12) / 0.88) * steps;
-          const i = Math.min(steps - 1, Math.floor(f));
-          const w = Math.min(1, (f - i) * 1.6); // 빠르게 한 칸 오르고 잠깐 멈춤
-          return { x: ladderX + (i % 2 ? 1 : -1) * 0.5, y: rungs[i] + (rungs[i + 1] - rungs[i]) * w, frame: i % 2 ? 'u2' : 'u4', depth: front };
-        }
-        if (ms < T.climb + T.wait) {
-          // 꼭대기에서 잠깐: 돌아서서 손 흔들기
-          const k = (ms - T.climb) / T.wait;
-          return { x: ladderX + (top.x - ladderX) * Math.min(1, k * 2), y: top.y, frame: k < 0.5 ? 'd0' : 'p1', depth: front };
-        }
-        if (ms < T.climb + T.wait + T.slide) {
-          // 경사를 따라 앉은 채로 미끄러짐 (처음엔 천천히, 점점 빠르게)
-          const k = (ms - T.climb - T.wait) / T.slide;
-          const e = k * k * (1.6 - 0.6 * k);
-          return { x: chuteTop.x + (chuteEnd.x - chuteTop.x) * e, y: chuteTop.y + (chuteEnd.y - chuteTop.y) * e + 2, frame: 'q1', rot: -0.35, depth: front };
-        }
-        // 끝에서 톡 튀어 착지
-        const k = (ms - T.climb - T.wait - T.slide) / T.land;
-        return { x: chuteEnd.x + (sl.exit.x - chuteEnd.x) * k, y: chuteEnd.y + (sl.exit.y - chuteEnd.y) * k - Math.sin(k * Math.PI) * 7, frame: k < 0.6 ? 'p4' : 'p3' };
-      });
-      this.time.delayedCall(T.climb + T.wait, () => bubble(ev.from, '출발~!'));
-      this.time.delayedCall(T.climb + T.wait + T.slide, () => {
-        bubble(ev.from, '슝~!');
-        from.emit('sparkle', 3);
-      });
-      return;
-    }
-    if (ev.kind === 'launch' && to) {
-      // 퐁! 좌석에서 분리 → 회전하며 포물선 → 엉덩방아
-      const sx = ev.x ?? to.x;
-      const sy = (ev.y ?? to.y) + 1;
-      const ex = to.x;
-      const ey = to.y;
-      const dur = 820;
-      to.runScript(dur, (t) => ({
-        x: sx + (ex - sx) * t,
-        y: sy + (ey - sy) * t - Math.sin(t * Math.PI) * 42,
-        frame: 'p4',
-        rot: t < 0.85 ? t * Math.PI * 2.2 : 0,
-        depth: 9300,
-      }));
-      bubble(ev.to!, '퐁!');
-      const puff = this.add.image(sx, sy - 10, 'impact').setDepth(9350).setScale(0.6);
-      this.tweens.add({ targets: puff, scale: 1.2, alpha: 0, duration: 380, onComplete: () => puff.destroy() });
-      for (let i = 0; i < 5; i++) {
-        const star = this.add.image(sx, sy - 8, 'star').setDepth(9350);
-        this.tweens.add({
-          targets: star,
-          x: sx + Math.cos((i / 5) * Math.PI * 2) * 18,
-          y: sy - 8 + Math.sin((i / 5) * Math.PI * 2) * 12,
-          alpha: 0,
-          duration: 520,
-          onComplete: () => star.destroy(),
-        });
-      }
-      this.time.delayedCall(dur + 10, () => {
-        to.playPoseAnim('bump');
-        to.emit('star', 4);
-        to.squash(0.6, 200);
-        if (this.ctx.mode === 'player' && to.isSelf) this.cameras.main.shake(140, 0.004);
-        bubble(ev.to!, '아야야~');
-      });
-      return;
-    }
     if (!from || !to) return;
     const fx = from.displayX;
     const fy = from.displayY - 12;
@@ -1019,6 +804,13 @@ export class WorldScene extends Phaser.Scene {
       case 'greet':
         bubble(ev.from, '안녕~!');
         this.time.delayedCall(500, () => to.showEmote('heart'));
+        break;
+      case 'gift':
+        fly('giftIcon', 700, 22, () => {
+          to.emit('sparkle', 5);
+          to.showEmote('heart');
+          bubble(ev.to!, '고마워!');
+        });
         break;
       case 'heart':
         for (let i = 0; i < 4; i++) this.time.delayedCall(i * 120, () => fly('heart', 600, 18 + i * 4, () => to.emit('heart', 1)));
@@ -1081,15 +873,20 @@ export class WorldScene extends Phaser.Scene {
       this.screenCamMode = 'free';
       this.freeCam = { x: cam.midPoint.x, y: cam.midPoint.y, z: cam.zoom };
     }
-    this.freeCam.z = Phaser.Math.Clamp(this.freeCam.z * f, this.fitZoom() * 0.8, 6);
+    this.freeCam.z = Phaser.Math.Clamp(this.freeCam.z * f, this.fitZoom(), 6);
   }
   resetFree() {
     this.freeCam.z = 0;
   }
 
-  /** 내 캐릭터의 음식 정보 (메뉴 표시용) */
-  selfFood() {
-    return foodDef(this.self?.food);
+  /** 트리 위치 (사진·연출용) */
+  static readonly tree = TREE;
+  get selfPos() {
+    return this.self ? { x: this.self.x, y: this.self.y } : null;
+  }
+  /** 다음 프레임의 화면을 이미지로 (사진 찍기) */
+  snapshot(): Promise<HTMLImageElement> {
+    return new Promise((res) => this.game.renderer.snapshot((img) => res(img as HTMLImageElement)));
   }
 
   private renderOverlay() {

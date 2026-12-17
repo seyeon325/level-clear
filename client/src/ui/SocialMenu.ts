@@ -11,9 +11,10 @@ import {
   type InteractionId,
   type PoseId,
 } from '../../../shared/social';
-import { gradeLabel } from '../../../shared/foods';
+import { foodDef, gradeLabel } from '../../../shared/foods';
+import { buildFood } from '../game/art/foods';
 import { buildEmote } from '../game/art/social';
-import { h } from './dom';
+import { h, pixelImg } from './dom';
 import { Sheet } from './Sheet';
 
 function emoteIcon(e: EmoteId) {
@@ -47,19 +48,19 @@ export function openEmoteMenu(
     sheet.close();
   };
   sheet.body.append(
-    h('h3', {}, '이모티콘'),
+    h('h3', { class: 'sub' }, '이모티콘'),
     h(
       'div',
       { class: 'emote-grid' },
       ...EMOTES.map((e) => h('button', { type: 'button', class: 'emote-btn', onclick: pick(() => onEmote(e)) }, emoteIcon(e), h('span', {}, EMOTE_LABEL[e]))),
     ),
-    h('h3', {}, '동작'),
+    h('h3', { class: 'sub' }, '동작'),
     h(
       'div',
       { class: 'pose-grid' },
       ...POSES.map((p) => h('button', { type: 'button', class: 'pose-btn', onclick: pick(() => onPose(p)) }, h('i', {}, POSE_ICON[p]), h('span', {}, POSE_LABEL[p]))),
     ),
-    h('p', { class: 'muted small' }, '움직이면 동작이 멈춰요. 여럿이 같이 춤추면 더 신나요!'),
+    h('p', { class: 'dim' }, '움직이면 동작이 멈춰요.'),
   );
   return sheet;
 }
@@ -68,7 +69,7 @@ const ACT_ICON: Record<InteractionId, string> = {
   greet: '∿',
   heart: '♥',
   clap: '✦',
-  plane: '✈',
+  plane: '➤',
   balloon: '●',
   hammer: 'T',
   dance: '♪',
@@ -80,11 +81,12 @@ export function openPlayerMenu(
   target: PlayerInfo,
   distance: number,
   onPick: (k: InteractionId) => Promise<string | null>,
+  onGift: () => void,
   onClose?: () => void,
 ) {
   const sheet = new Sheet(
     parent,
-    h('h2', { class: 'sheet-title' }, `${gradeLabel(target.grade, target.gradeText)} ${target.nickname}`, h('small', { class: 'muted' }, ' 님에게')),
+    h('h2', { class: 'sheet-title' }, `${gradeLabel(target.grade, target.gradeText)} ${target.nickname}`, h('small', { class: 'dim' }, ' 님에게')),
     onClose,
     'player-sheet',
   );
@@ -114,13 +116,18 @@ export function openPlayerMenu(
     );
     grid.append(b);
   }
-  sheet.body.append(grid, msg, h('p', { class: 'muted small' }, '물풍선·뿅망치 같은 장난은 화면 연출뿐이에요. 내 장난 받기 설정은 메뉴 → 내 캐릭터에서 바꿀 수 있어요.'));
+  sheet.body.append(
+    h('button', { type: 'button', class: 'btn main wide', onclick: () => (sheet.close(), onGift()) }, '음식 선물하기'),
+    grid,
+    msg,
+    h('p', { class: 'dim' }, '장난을 받고 싶지 않으면 메뉴 → 설정에서 꺼주세요.'),
+  );
   return sheet;
 }
 
 /** 받은 요청 (함께 춤추기 / 따라가기) */
 export function showRequest(parent: HTMLElement, r: RequestEvent, onAnswer: (accept: boolean) => void) {
-  const text = r.kind === 'dance' ? `${r.nickname} 님이 같이 춤추자고 해요!` : `${r.nickname} 님이 나를 따라가고 싶어 해요.`;
+  const text = r.kind === 'gift' ? `${r.nickname} 님이 ${foodDef(r.food)?.name ?? '음식'}을(를) 선물했어요.` : r.kind === 'dance' ? `${r.nickname} 님이 같이 춤추자고 해요!` : `${r.nickname} 님이 나를 따라가고 싶어 해요.`;
   let done = false;
   const answer = (a: boolean) => {
     if (done) return;
@@ -132,12 +139,13 @@ export function showRequest(parent: HTMLElement, r: RequestEvent, onAnswer: (acc
   const card = h(
     'div',
     { class: 'req-card', role: 'alertdialog' },
+    r.food ? pixelImg(buildFood(r.food), 4) : null,
     h('p', {}, text),
     h(
       'div',
       { class: 'req-btns' },
-      h('button', { type: 'button', class: 'btn-secondary', onclick: () => answer(false) }, '괜찮아요'),
-      h('button', { type: 'button', class: 'btn-primary small', onclick: () => answer(true) }, '좋아요'),
+      h('button', { type: 'button', class: 'btn', onclick: () => answer(false) }, '괜찮아요'),
+      h('button', { type: 'button', class: 'btn main', onclick: () => answer(true) }, r.kind === 'gift' ? '받기' : '좋아요'),
     ),
   );
   parent.append(card);

@@ -1,320 +1,223 @@
-/** 접속 화면: 닉네임 → 학년 → 선배/후배 → 캐릭터 → 입장 */
-import { GRADE_TEXT_MAX, LOOK_COUNT, NICK_MAX } from '../../../shared/constants';
-import { TEAMS, teamSvg } from '../../../shared/social';
-import { gradeLabel } from '../../../shared/foods';
-import type { Grade, Profile, Role } from '../../../shared/protocol';
-import { LOOKS } from '../game/art/characters';
-import { CharacterPreview, type PreviewDir } from './CharacterPreview';
-import { h, icon, ICON, logoMark } from './dom';
+/** 접속 화면: 패스 번호 → 닉네임·학년·캐릭터 → 입장 */
+import { GRADE_TEXT_MAX, LOOK_COUNT, NICK_MAX, WORLD_W } from '../../../shared/constants';
+import { TREE } from '../../../shared/map';
+import type { Grade, JoinOk, Profile } from '../../../shared/protocol';
+import { BIG_TREE, buildProp } from '../game/art/props';
+import { bakeGround, bakeLight, LIGHT_SCALE, worldLights } from '../game/art/ground';
+import { buildTreeStar, paintOrnament, paintTreeLights } from '../game/textures';
+import { WORLD } from '../../../shared/map';
+import { Network, Storage } from '../net/Network';
+import { CharacterPreview } from './CharacterPreview';
+import { btn, fill, h, logo } from './dom';
 
-const GRADES: Grade[] = [1, 2, 3, 4, 0];
+/** 뒤에 깔리는 밤의 중앙 광장 (실제 마을 그림을 그대로 사용) */
+export class VillageBackdrop {
+  readonly canvas = h('canvas', { class: 'login-scene', 'aria-hidden': 'true' });
+  private base: HTMLCanvasElement;
+  private raf = 0;
+  private flakes = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), v: 0.02 + Math.random() * 0.04, s: Math.random() > 0.75 ? 2 : 1, p: Math.random() * 6 }));
+  private last = 0;
 
-export class LoginScreen {
-  readonly el: HTMLElement;
-  private nick: HTMLInputElement;
-  private counter: HTMLSpanElement;
-  private msg: HTMLParagraphElement;
-  private submitBtn: HTMLButtonElement;
-  private role: Role | null = null;
-  private grade: Grade | null = null;
-  private team = -1;
-  private gradeInput: HTMLInputElement;
-  private gradeOther: HTMLElement;
-  private teamBtns: HTMLButtonElement[] = [];
-  private look = 0;
-  private big: CharacterPreview;
-  private plate: HTMLDivElement;
-  private lookName: HTMLElement;
-  private lookDesc: HTMLElement;
-  private walkBtn: HTMLButtonElement;
-  private lookBtns: HTMLButtonElement[] = [];
-  private gradeBtns: HTMLButtonElement[] = [];
-  private roleBtns: Record<Role, HTMLButtonElement>;
-  private thumbs: CharacterPreview[] = [];
-  private busy = false;
+  constructor(wishes = 24, private focusY = TREE.y - 70) {
+    this.base = villageStill(wishes);
+    this.raf = requestAnimationFrame(this.draw);
+  }
+  private draw = (t: number) => {
+    this.raf = requestAnimationFrame(this.draw);
+    if (t - this.last < 40) return;
+    const dt = Math.min(0.1, (t - this.last) / 1000);
+    this.last = t;
+    const c = this.canvas;
+    const W = c.clientWidth;
+    const H = c.clientHeight;
+    if (!W) return;
+    const z = Math.max(1.6, Math.min(W / 250, H / 300));
+    const w = Math.ceil(W / z);
+    const hh = Math.ceil(H / z);
+    if (c.width !== w || c.height !== hh) {
+      c.width = w;
+      c.height = hh;
+    }
+    const g = c.getContext('2d')!;
+    const sx = Math.round(Math.min(WORLD_W - w, Math.max(0, TREE.x - w / 2)));
+    const sy = Math.round(Math.max(0, this.focusY - hh * 0.36));
+    g.fillStyle = '#141a26';
+    g.fillRect(0, 0, w, hh);
+    g.drawImage(this.base, -sx, -sy);
+    const grd = g.createLinearGradient(0, 0, 0, hh);
+    grd.addColorStop(0, 'rgba(20,26,38,0.5)');
+    grd.addColorStop(0.45, 'rgba(20,26,38,0.12)');
+    grd.addColorStop(1, 'rgba(20,26,38,0.8)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, w, hh);
+    g.fillStyle = '#fff';
+    for (const f of this.flakes) {
+      f.y += f.v * dt * 1.6;
+      if (f.y > 1) f.y = -0.02;
+      g.globalAlpha = 0.85;
+      g.fillRect(Math.round(((f.x + Math.sin(t / 1600 + f.p) * 0.012 + 1) % 1) * w), Math.round(f.y * hh), f.s, f.s);
+    }
+    g.globalAlpha = 1;
+  };
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    this.canvas.remove();
+  }
+}
 
-  constructor(
-    private onSubmit: (p: Profile) => Promise<string | null>,
-    initial: Partial<Profile> | null,
-    private teamNames: string[] = TEAMS.map((t) => t.defaultName),
-  ) {
-    // 이전 버전에 저장된 프로필(학년 없음)도 그대로 불러옵니다
-    if (initial) {
-      if (initial.role === 'senior' || initial.role === 'junior') this.role = initial.role;
-      if (typeof initial.grade === 'number' && GRADES.includes(initial.grade)) this.grade = initial.grade;
-      this.look = Number.isInteger(initial.look) && initial.look! >= 0 && initial.look! < LOOK_COUNT ? initial.look! : 0;
-      if (typeof initial.team === 'number' && TEAMS.some((t) => t.id === initial.team)) this.team = initial.team;
-    } else {
-      this.look = Math.floor(Math.random() * LOOK_COUNT);
+/** 마을 전체를 밤 조명까지 얹어 한 장으로 (Phaser 없이) */
+export function villageStill(wishes: number, deco = true): HTMLCanvasElement {
+  const ground = bakeGround();
+  const c = document.createElement('canvas');
+  c.width = ground.width;
+  c.height = ground.height;
+  const g = c.getContext('2d')!;
+  g.drawImage(ground, 0, 0);
+  const props = [...WORLD.props].sort((a, b) => (a.flat ? -1e4 : 0) + a.y - ((b.flat ? -1e4 : 0) + b.y));
+  for (const p of props) {
+    const art = buildProp(p.kind, p.label);
+    const w = art.frames?.w ?? art.canvas.width;
+    const hh = art.canvas.height;
+    const x = Math.round(p.x - w / 2);
+    const y = Math.round(p.y - hh);
+    g.save();
+    if (p.flip) {
+      g.translate(x * 2 + w, 0);
+      g.scale(-1, 1);
+    }
+    g.drawImage(art.canvas, 0, 0, w, hh, x, y, w, hh);
+    g.restore();
+  }
+  g.globalCompositeOperation = 'multiply';
+  g.imageSmoothingEnabled = true;
+  const l = bakeLight(c.width, c.height, worldLights());
+  g.drawImage(l, 0, 0, l.width * LIGHT_SCALE, l.height * LIGHT_SCALE);
+  g.globalCompositeOperation = 'source-over';
+  g.imageSmoothingEnabled = false;
+  if (!deco) return c;
+  const ox = TREE.x - BIG_TREE.w / 2;
+  const oy = TREE.y - BIG_TREE.h;
+  paintTreeLights(g, ox, oy);
+  for (let i = 0; i < wishes; i++) paintOrnament(g, i, ox, oy);
+  g.drawImage(buildTreeStar(), TREE.x - 8, oy + 2);
+  return c;
+}
+
+export function showLogin(parent: HTMLElement, net: Network, reason = ''): Promise<{ res: JoinOk; lite: boolean }> {
+  return new Promise((resolve) => {
+    const saved = Storage.profile;
+    let grade: Grade | null = saved?.grade ?? null;
+    let look = saved?.look ?? Math.floor(Math.random() * LOOK_COUNT);
+    const bg = new VillageBackdrop();
+
+    const no = h('input', { class: 'field', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 3, placeholder: '예) 12', autocomplete: 'off', 'aria-label': '플레이어 패스 번호' });
+    const nick = h('input', { class: 'field', maxlength: NICK_MAX * 2, placeholder: `${NICK_MAX}자 이내`, autocomplete: 'off', 'aria-label': '닉네임' });
+    if (saved) {
+      no.value = saved.pass ? String(saved.pass) : '';
+      nick.value = saved.nickname;
+    }
+    const etc = h('input', { class: 'field', maxlength: GRADE_TEXT_MAX, placeholder: '소속 (예: 교수, 졸업생)', 'aria-label': '소속' });
+    etc.value = saved?.gradeText ?? '';
+    const gradeRow = h('div', { class: 'grade-row', role: 'group', 'aria-label': '학년' });
+    const drawGrade = () => {
+      fill(
+        gradeRow,
+        ...([1, 2, 3, 4, 0] as Grade[]).map((g) =>
+          h('button', { type: 'button', class: g === grade ? 'on' : '', 'aria-pressed': String(g === grade), onclick: () => ((grade = g), drawGrade()) }, g ? `${g}학년` : '기타'),
+        ),
+      );
+      etc.classList.toggle('hidden', grade !== 0);
+    };
+    drawGrade();
+
+    const big = new CharacterPreview(look, 3, 'tour');
+    const minis: CharacterPreview[] = [];
+    const grid = h('div', { class: 'look-grid', role: 'group', 'aria-label': '캐릭터' });
+    for (let i = 0; i < LOOK_COUNT; i++) {
+      const m = new CharacterPreview(i, 2, 'idle');
+      minis.push(m);
+      grid.append(
+        h('button', { type: 'button', class: i === look ? 'on' : '', 'aria-label': `캐릭터 ${i + 1}`, onclick: () => {
+          look = i;
+          big.set(i);
+          [...grid.children].forEach((c, k) => c.classList.toggle('on', k === i));
+        } }, m.canvas),
+      );
     }
 
-    this.nick = h('input', {
-      id: 'nick',
-      type: 'text',
-      maxlength: NICK_MAX * 2,
-      autocomplete: 'off',
-      enterkeyhint: 'done',
-      placeholder: '아지트에서 쓸 이름',
-      oninput: () => this.refresh(),
-      onkeydown: (e) => {
-        if ((e as KeyboardEvent).key === 'Enter') (e.target as HTMLInputElement).blur();
-      },
-    });
-    if (initial?.nickname) this.nick.value = initial.nickname;
-    this.counter = h('span', { class: 'counter' });
+    const err = h('p', { class: 'err', role: 'alert' }, reason);
+    const recover = h('input', { class: 'field', maxlength: 8, placeholder: '복구 코드', autocomplete: 'off', 'aria-label': '복구 코드' });
+    const recoverBox = h('div', { class: 'hidden' }, h('span', { class: 'lbl' }, '복구 코드 (처음 쓴 기기의 패스 화면에 있어요)'), recover);
+    const go = h('button', { type: 'submit', class: 'btn main wide' }, '마을로 들어가기');
+    let busy = false;
 
-    this.gradeInput = h('input', {
-      type: 'text',
-      maxlength: GRADE_TEXT_MAX * 2,
-      placeholder: '예: 교수, 조교, 졸업생',
-      autocomplete: 'off',
-      oninput: () => this.refresh(),
-    });
-    if (initial?.gradeText) this.gradeInput.value = initial.gradeText;
-    this.gradeOther = h('div', { class: 'grade-other hidden' }, h('label', {}, '소속을 직접 적어주세요 (선택)'), this.gradeInput);
-    const teamRow = h('div', { class: 'team-row', role: 'radiogroup', 'aria-label': '팀' });
-    [...TEAMS.map((t) => t.id), -1].forEach((id) => {
-      const t = TEAMS[id];
-      const b = h(
-        'button',
-        { type: 'button', class: 'team-btn', role: 'radio', style: t ? `--tc:${t.color};--td:${t.dark}` : '', onclick: () => this.setTeam(id) },
-        t ? h('i', { html: teamSvg(t.symbol, '#ffffff') }) : h('i', { class: 'none' }, '?'),
-        h('span', {}, t ? this.teamNames[id] ?? t.defaultName : '미정'),
-      );
-      this.teamBtns.push(b);
-      teamRow.append(b);
-    });
-    const gradeRow = h('div', { class: 'grade-row', role: 'radiogroup', 'aria-label': '학년' });
-    for (const g of GRADES) {
-      const b = h(
-        'button',
-        { type: 'button', class: 'grade-btn', role: 'radio', onclick: () => this.setGrade(g) },
-        g ? h('b', {}, String(g)) : null,
-        g ? '학년' : '기타',
-      );
-      if (!g) b.title = '편입생·졸업생 등';
-      this.gradeBtns.push(b);
-      gradeRow.append(b);
-    }
-
-    this.roleBtns = {
-      senior: h(
-        'button',
-        { type: 'button', class: 'role-btn senior', onclick: () => this.setRole('senior') },
-        icon('crown', 'role-ico'),
-        h('strong', {}, '선배'),
-        h('small', {}, '아지트를 안내해요'),
-      ),
-      junior: h(
-        'button',
-        { type: 'button', class: 'role-btn junior', onclick: () => this.setRole('junior') },
-        icon('sprout', 'role-ico'),
-        h('strong', {}, '후배'),
-        h('small', {}, '처음 놀러 왔어요'),
-      ),
+    const submit = async (e: Event) => {
+      e.preventDefault();
+      if (busy) return;
+      const pass = Number(no.value.replace(/\D/g, ''));
+      const name = nick.value.trim();
+      if (!pass) return void ((err.textContent = '플레이어 패스에 적힌 번호를 입력해주세요.'), no.focus());
+      if (!name) return void ((err.textContent = '닉네임을 입력해주세요.'), nick.focus());
+      if (grade === null) return void (err.textContent = '학년을 골라주세요.');
+      const profile: Profile = { nickname: name, grade, gradeText: grade === 0 ? etc.value.trim() : '', look, pass };
+      busy = true;
+      go.disabled = true;
+      go.textContent = '들어가는 중…';
+      err.textContent = '';
+      const ok = await net.waitConnected(8000);
+      const res = ok ? await net.join(profile, { recover: recover.value.trim() || undefined }) : { ok: false as const, reason: '서버에 연결하지 못했어요. 잠시 뒤 다시 눌러주세요.' };
+      busy = false;
+      go.disabled = false;
+      go.textContent = '마을로 들어가기';
+      if (!res.ok) {
+        err.textContent = res.reason;
+        if ('code' in res && res.code === 'bound') {
+          recoverBox.classList.remove('hidden');
+          recover.focus();
+        }
+        return;
+      }
+      Storage.profile = profile;
+      Storage.token = res.token;
+      finish(res);
     };
-
-    // 큰 미리보기
-    this.big = new CharacterPreview(this.look, 5, 'tour');
-    this.plate = h('div', { class: 'plate preview-plate' });
-    this.lookName = h('strong', {});
-    this.lookDesc = h('span', {});
-    this.walkBtn = h('button', { type: 'button', class: 'stage-btn wide', onclick: () => this.toggleWalk() }, '걷기');
-    const rotate = (d: 1 | -1) => {
-      const order: PreviewDir[] = [0, 2, 1, 3];
-      if (this.big.pose === 'tour') this.big.pose = 'idle';
-      const i = order.indexOf(this.big.dir);
-      this.big.dir = order[(i + d + 4) % 4];
-      this.refresh();
-    };
-    const stage = h(
-      'div',
-      { class: 'stage' },
-      this.plate,
-      this.big.canvas,
-      h('button', { type: 'button', class: 'stage-btn left', 'aria-label': '왼쪽으로 돌리기', onclick: () => rotate(-1) }, '◀'),
-      h('button', { type: 'button', class: 'stage-btn right', 'aria-label': '오른쪽으로 돌리기', onclick: () => rotate(1) }, '▶'),
-      h('div', { class: 'stage-caption' }, this.lookName, this.lookDesc),
-      this.walkBtn,
-    );
-
-    const lookGrid = h('div', { class: 'look-grid', role: 'radiogroup', 'aria-label': '캐릭터' });
-    LOOKS.forEach((l, i) => {
-      const thumb = new CharacterPreview(i, 3, 'idle');
-      this.thumbs.push(thumb);
-      const b = h(
-        'button',
-        { type: 'button', class: 'look-btn', role: 'radio', 'aria-label': `${l.name} — ${l.desc}`, onclick: () => this.setLook(i) },
-        thumb.canvas,
-        h('span', {}, l.name),
-      );
-      this.lookBtns.push(b);
-      lookGrid.append(b);
-    });
-
-    this.msg = h('p', { class: 'login-msg', role: 'status', 'aria-live': 'polite' });
-    this.submitBtn = h('button', { type: 'submit', class: 'btn-primary enter-btn' }, '아지트 입장하기');
-
-    const step = (n: number, title: string, ...body: (Node | null)[]) =>
-      h('section', { class: 'step' }, h('div', { class: 'step-title' }, h('b', {}, String(n)), title), ...body);
-
-    const form = h(
-      'form',
-      {
-        class: 'login-card',
-        novalidate: true,
-        onsubmit: (e) => {
-          e.preventDefault();
-          this.submit();
-        },
-      },
-      h(
-        'header',
-        { class: 'login-head' },
-        logoMark('logo-mark big'),
-        h('h1', {}, '짝선짝후 아지트'),
-        h('p', {}, '2026 PAIR · AR·VR미디어디자인전공'),
-      ),
-      h(
-        'section',
-        { class: 'step' },
-        h('label', { class: 'step-title', for: 'nick' }, h('b', {}, '1'), '닉네임'),
-        h('div', { class: 'nick-field' }, this.nick, this.counter),
-      ),
-      step(2, '학년', gradeRow, this.gradeOther),
-      step(3, '나는…', h('div', { class: 'role-row' }, this.roleBtns.senior, this.roleBtns.junior)),
-      step(4, '우리 팀', teamRow),
-      step(5, '캐릭터 고르기', stage, lookGrid),
-      this.submitBtn,
-      this.msg,
-    );
-
-    this.el = h(
+    const el = h(
       'div',
       { class: 'login' },
-      h('div', { class: 'sky' }, h('i', { class: 'cloud c1' }), h('i', { class: 'cloud c2' }), h('i', { class: 'cloud c3' })),
-      form,
-      h('p', { class: 'login-foot' }, '같은 링크로 접속한 모두가 한 공간에서 만나요'),
+      bg.canvas,
+      h(
+        'div',
+        { class: 'login-in' },
+        h('div', { class: 'login-hero' }, logo(window.innerHeight < 640 ? 2 : 3), h('p', {}, '한 학기의 끝, 새로운 스테이지의 시작.'), h('p', { class: 'px' }, 'THANK YOU, PLAYERS.')),
+        h(
+          'form',
+          { class: 'login-box', onsubmit: submit, novalidate: true },
+          h('div', { class: 'login-two' }, h('label', {}, h('span', {}, '패스 번호'), no), h('label', {}, h('span', {}, '닉네임'), nick)),
+          h('div', {}, h('span', { class: 'lbl' }, '학년'), gradeRow),
+          etc,
+          h('div', {}, h('span', { class: 'lbl' }, '캐릭터'), h('div', { class: 'look-pick' }, h('div', { class: 'look-big' }, big.canvas), grid)),
+          recoverBox,
+          err,
+          go,
+        ),
+        h('p', { class: 'login-foot' }, '2026-2 상명대학교 AR·VR미디어디자인전공 종강총회', h('br'), '닉네임·학년·글은 행사 운영에만 쓰고, 행사 뒤 정리해요.'),
+      ),
     );
-    this.refresh();
-  }
+    parent.append(el);
 
-  private nickValue() {
-    return Array.from(this.nick.value.replace(/\s+/g, ' ').trim()).slice(0, NICK_MAX).join('');
-  }
+    const finish = (res: JoinOk) => {
+      big.destroy();
+      minis.forEach((m) => m.destroy());
+      bg.destroy();
+      el.remove();
+      resolve({ res, lite: false });
+    };
+  });
+}
 
-  private setRole(r: Role) {
-    this.role = r;
-    this.refresh();
-  }
-  private setGrade(g: Grade) {
-    this.grade = g;
-    this.refresh();
-    if (g === 0) setTimeout(() => this.gradeInput.focus(), 50);
-  }
-  private setTeam(t: number) {
-    this.team = t;
-    this.refresh();
-  }
-  private gradeTextValue() {
-    return Array.from(this.gradeInput.value.replace(/\s+/g, ' ').trim()).slice(0, GRADE_TEXT_MAX).join('');
-  }
-  private setLook(i: number) {
-    this.look = i;
-    this.big.pose = 'tour';
-    this.refresh();
-  }
-  private toggleWalk() {
-    this.big.pose = this.big.pose === 'idle' ? 'walk' : 'idle';
-    this.refresh();
-  }
-
-  private refresh() {
-    const len = Array.from(this.nick.value.trim()).length;
-    this.counter.textContent = `${Math.min(len, NICK_MAX)}/${NICK_MAX}`;
-    this.counter.classList.toggle('over', len > NICK_MAX);
-    for (const r of ['senior', 'junior'] as Role[]) {
-      this.roleBtns[r].classList.toggle('on', this.role === r);
-      this.roleBtns[r].setAttribute('aria-pressed', String(this.role === r));
-    }
-    this.gradeOther.classList.toggle('hidden', this.grade !== 0);
-    this.teamBtns.forEach((b, i) => {
-      const id = i < TEAMS.length ? i : -1;
-      b.classList.toggle('on', id === this.team);
-      b.setAttribute('aria-checked', String(id === this.team));
-    });
-    this.gradeBtns.forEach((b, i) => {
-      b.classList.toggle('on', GRADES[i] === this.grade);
-      b.setAttribute('aria-checked', String(GRADES[i] === this.grade));
-    });
-    this.lookBtns.forEach((b, i) => {
-      b.classList.toggle('on', i === this.look);
-      b.setAttribute('aria-checked', String(i === this.look));
-    });
-    this.big.set(this.look);
-    const L = LOOKS[this.look];
-    this.lookName.textContent = L.name;
-    this.lookDesc.textContent = L.desc;
-    this.walkBtn.textContent = this.big.pose === 'walk' ? '멈추기' : this.big.pose === 'tour' ? '둘러보는 중' : '걷기';
-    this.walkBtn.classList.toggle('on', this.big.pose !== 'idle');
-
-    // 이름표 미리보기: [3학년] 닉네임
-    const p = this.plate;
-    p.className = `plate preview-plate ${this.role ?? 'no-role'}`;
-    const badge = h('span', { class: 'plate-role' });
-    if (this.role) badge.append(h('i', { html: this.role === 'senior' ? ICON.crown : ICON.sprout }));
-    badge.append(this.grade === null ? '학년' : gradeLabel(this.grade, this.gradeTextValue()));
-    const tm = TEAMS[this.team];
-    p.replaceChildren(
-      badge,
-      h('span', { class: 'plate-name' }, this.nickValue() || '닉네임'),
-      ...(tm ? [h('span', { class: 'plate-team', style: `--tc:${tm.color}`, html: teamSvg(tm.symbol, '#ffffff') })] : []),
-    );
-  }
-
-  setMessage(text: string, kind: 'error' | 'info' = 'error') {
-    this.msg.textContent = text;
-    this.msg.dataset.kind = kind;
-  }
-
-  private async submit() {
-    if (this.busy) return;
-    const nickname = this.nickValue();
-    if (!nickname) {
-      this.setMessage('닉네임을 입력해주세요.');
-      this.nick.focus();
-      return;
-    }
-    if (this.grade === null) {
-      this.setMessage('학년을 골라주세요.');
-      return;
-    }
-    if (!this.role) {
-      this.setMessage('선배인지 후배인지 골라주세요.');
-      return;
-    }
-    this.busy = true;
-    this.submitBtn.disabled = true;
-    this.submitBtn.textContent = '입장하는 중…';
-    this.setMessage('', 'info');
-    const err = await this.onSubmit({
-      nickname,
-      role: this.role,
-      grade: this.grade,
-      gradeText: this.grade === 0 ? this.gradeTextValue() : '',
-      team: this.team,
-      look: this.look,
-      color: 0,
-    });
-    this.busy = false;
-    this.submitBtn.disabled = false;
-    this.submitBtn.textContent = '아지트 입장하기';
-    if (err) this.setMessage(err);
-  }
-
-  destroy() {
-    this.big.destroy();
-    this.thumbs.forEach((t) => t.destroy());
-    this.el.remove();
-  }
+/** 입장 불가·오류 안내 화면 */
+export function showMessage(parent: HTMLElement, title: string, text: string, label?: string, onclick?: () => void) {
+  const el = h('div', { class: 'splash' }, h('strong', { class: 'sheet-title' }, title), h('p', { class: 'dim' }, text), label ? btn(label, () => onclick?.(), 'main') : null);
+  parent.append(el);
+  return el;
 }

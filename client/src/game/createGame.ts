@@ -5,7 +5,7 @@ export function createGame(parent: HTMLElement, ctx: GameContext): { game: Phase
   const game = new Phaser.Game({
     type: Phaser.AUTO,
     parent,
-    backgroundColor: '#86c36a',
+    backgroundColor: '#1b2433',
     pixelArt: true,
     roundPixels: true,
     antialias: false,
@@ -18,7 +18,7 @@ export function createGame(parent: HTMLElement, ctx: GameContext): { game: Phase
   });
   game.scene.add('world', WorldScene, true, { ctx });
   // 개발 모드 전용: 자동 테스트에서 프레임을 직접 진행시키기 위한 훅
-  if (import.meta.env.DEV) (window as unknown as { __azit: unknown }).__azit = { game, ctx };
+  if (import.meta.env.DEV) (window as unknown as { __level: unknown }).__level = { game, ctx };
   // 화면 회전·주소창 변화 등으로 크기가 바뀌면 즉시 다시 맞춤
   const ro = new ResizeObserver(() => game.scale.refresh());
   ro.observe(parent);
