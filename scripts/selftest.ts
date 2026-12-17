@@ -3,10 +3,13 @@
  * (게임 시간은 GAME_FAST 배로 줄여서 진행)
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { nearestSpot, SEEK_VISION, VILLA } from '../shared/arena';
+import { MAFIA_ROLE_NAME, MAFIA_SIDE, mafiaRoles } from '../shared/level';
+import type { MafiaRole } from '../shared/level';
+import { MafiaGame } from '../server/games/mafia';
 import type { DigView, DodgeView, GameId, HideView, LiarView, MafiaView, OmokView, RpsView, SnowView, TerritoryView } from '../shared/level';
 import { Bot, sleep, until, URL_ } from './lib';
 
@@ -24,7 +27,7 @@ let srv: ReturnType<typeof spawn> | null = null;
 async function boot() {
   srv = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     env: { ...process.env, PORT: new URL(URL_).port, DATA_DIR: dir, ADMIN_PASSWORD: PW, NODE_ENV: 'production', GAME_FAST: '10', RECONNECT_GRACE_SEC: '3', PASS_TO: '90' },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
   srv.stderr!.on('data', (d) => console.log('[server]', String(d)));
   for (let i = 0; i < 100; i++) {
@@ -39,7 +42,14 @@ async function boot() {
 }
 async function halt() {
   const done = new Promise((r) => srv?.once('exit', r));
-  srv?.kill('SIGTERM');
+  // 윈도우의 kill 은 강제 종료라서, 정상 종료(SIGTERM)와 같은 동작은 메시지로 부탁
+  srv?.send('shutdown');
+  await done;
+}
+/** 전원이 나간 것처럼 강제 종료 */
+async function crash() {
+  const done = new Promise((r) => srv?.once('exit', r));
+  srv?.kill('SIGKILL');
   await done;
 }
 let next = 1;
@@ -69,6 +79,65 @@ const bye = (bs: Bot[]) =>
     b.sock.emit('leave');
     setTimeout(() => b.close(), 100);
   });
+
+/** 직업 능력을 하나씩 확인 (서버 없이 게임 규칙만) */
+function mafiaUnit() {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const make = (roles: MafiaRole[]): any => {
+    const host = new Proxy({}, { get: () => () => undefined });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const g = new MafiaGame(host as any, roles.map((_, i) => ({ id: i + 1, nickname: `P${i + 1}`, look: 0 })) as any) as any;
+    g.seats.sort((x: { id: number }, y: { id: number }) => x.id - y.id);
+    g.seats.forEach((s: { role: MafiaRole }, i: number) => (s.role = roles[i]));
+    g.start();
+    g.next();
+    return g;
+  };
+  const alive = (g: { seats: { alive: boolean }[] }, i: number) => g.seats[i - 1].alive;
+  let g = make(['mafia', 'soldier', 'doctor', 'police', 'citizen', 'citizen']);
+  g.act(1, { t: 'pick', id: 2 });
+  g.next();
+  ok(alive(g, 2) && g.view(5).seats[1].role === 'soldier', '군인: 첫 공격을 버티고 정체 공개');
+  g.next();
+  g.next();
+  g.next();
+  g.next();
+  ok(g.phase === 'night', '다음 밤으로');
+  g.act(1, { t: 'pick', id: 2 });
+  g.next();
+  ok(!alive(g, 2), '군인: 두 번째 공격에는 탈락');
+  const hang = (x: typeof g, who: number) => {
+    x.phase = 'day';
+    x.next();
+    for (const s of x.seats) if (s.alive) x.act(s.id, { t: 'vote', id: who });
+    x.next();
+    x.next();
+    for (const s of x.seats) if (s.alive && s.id !== who) x.act(s.id, { t: 'yes', v: true });
+    x.next();
+  };
+  g = make(['mafia', 'politician', 'jester', 'police', 'citizen', 'citizen', 'citizen']);
+  hang(g, 2);
+  ok(alive(g, 2) && g.seats[1].open, '정치인: 투표로 처형되지 않고 정체 공개');
+  hang(g, 3);
+  ok(!alive(g, 3) && g.seats[2].jestWin && g.phase !== 'end', '광대: 처형되면 승리, 게임은 계속');
+  g = make(['mafia', 'reporter', 'detective', 'spy', 'doctor', 'citizen', 'citizen', 'medium', 'citizen']);
+  ok(!g.act(2, { t: 'pick', id: 1 }).ok, '기자: 첫날 밤에는 취재 불가');
+  ok(!g.act(8, { t: 'pick', id: 6 }).ok, '영매: 살아 있는 사람은 고를 수 없음');
+  g.act(3, { t: 'pick', id: 1 });
+  g.act(1, { t: 'pick', id: 6 });
+  g.act(4, { t: 'pick', id: 1 });
+  g.next();
+  ok(g.view(3).memo[0]?.includes('P6'), '탐정: 누구를 찾아갔는지 알아냄');
+  ok(g.view(4).mates.includes(1) && g.view(1).mates.includes(4), '스파이: 마피아를 찾으면 서로 알아봄');
+  ok(!g.view(5).memo.length && !g.view(5).seats[3].role, '다른 사람은 접선 사실을 모름');
+  g.phase = 'verdict';
+  g.next();
+  g.act(2, { t: 'pick', id: 1 });
+  g.act(8, { t: 'pick', id: 6 });
+  g.next();
+  ok(g.view(5).seats[0].role === 'mafia' && g.news.includes('특종'), '기자: 다음 날 아침 직업 보도');
+  ok(g.view(8).memo[0]?.includes('시민') && !g.view(5).seats[5].role, '영매: 탈락자의 직업을 혼자 알아냄');
+}
 
 const tests: Record<string, () => Promise<void>> = {
   async smooth() {
@@ -209,7 +278,13 @@ const tests: Record<string, () => Promise<void>> = {
     bye(bs);
   },
   async mafia() {
-    for (const n of [6, 9]) {
+    for (let n = 6; n <= 12; n++) {
+      const r = mafiaRoles(n);
+      const evil = r.filter((x) => MAFIA_SIDE(x) === 'mafia').length;
+      ok(r.length === n && evil < n / 2 && evil <= 3 && new Set(r.filter((x) => x !== 'mafia' && x !== 'citizen')).size === r.filter((x) => x !== 'mafia' && x !== 'citizen').length, `${n}명 구성: ${r.map((x) => MAFIA_ROLE_NAME[x]).join(' ')}`);
+    }
+    mafiaUnit();
+    for (const n of [6, 9, 12]) {
       const bs = await party(n);
       await roomOf(bs, 'mafia');
       const v = (b: Bot) => b.view as MafiaView;
@@ -234,9 +309,9 @@ const tests: Record<string, () => Promise<void>> = {
             ok(!(await cz.lv({ op: 'gchat', text: '밤인데' })).ok, '시민은 밤에 채팅 불가');
           }
           for (const b of alive) {
-            if (v(b).phase !== 'night' || role(b) === 'citizen' || v(b).me!.acted !== null) continue;
-            const t = alive.filter((x) => role(b) === 'doctor' || (x !== b && !(role(b) === 'mafia' && role(x) === 'mafia')));
-            await b.ga({ t: 'pick', id: t[Math.floor(Math.random() * t.length)].id });
+            const m = v(b).me!;
+            if (v(b).phase !== 'night' || !m.canAct || m.acted !== null || !m.targets.length) continue;
+            await b.ga({ t: 'pick', id: m.targets[Math.floor(Math.random() * m.targets.length)] });
           }
         } else if (ph === 'vote' || ph === 'revote') {
           for (const b of alive) if (v(b).candidates.length && v(b).me!.votes === null) await b.ga({ t: 'vote', id: v(b).candidates[0] });
@@ -247,15 +322,24 @@ const tests: Record<string, () => Promise<void>> = {
       }
       ok(v(bs[0]).phase === 'end' && v(bs[0]).winner, `${n}명 게임 끝까지 진행 (${v(bs[0]).winner} 승)`);
       await until(() => bs[0].room?.phase === 'result', 2000);
-      const leak = bs
-        .filter((b) => role(b) !== 'mafia')
-        .some((b) =>
-          b.views.some((raw) => {
-            const x = raw as MafiaView;
-            return x.phase !== 'end' && x.seats.some((s) => s.id !== b.id && s.role && s.alive);
-          }),
-        );
-      ok(!leak, '시민·경찰·의사에게 살아 있는 사람의 직업이 전송되지 않음');
+      // 공지로 모두에게 알려진 직업이 아니면, 자기 편도 조사한 사람도 아닌 사람의 직업이 보이면 안 됨
+      const leaks: string[] = [];
+      for (const b of bs) {
+        const told = new Set<string>();
+        for (const raw of b.views) {
+          const x = raw as MafiaView;
+          if (x.phase === 'end') break;
+          for (const s of x.seats) {
+            if (!s.role || s.id === b.id) continue;
+            if (x.news.includes(s.nickname) && x.news.includes(MAFIA_ROLE_NAME[s.role])) told.add(`${s.id}`);
+            const gang = (role(b) === 'mafia' || role(b) === 'spy') && MAFIA_SIDE(s.role) === 'mafia';
+            const found = (role(b) === 'spy' || role(b) === 'medium') && x.memo.some((t) => t.includes(s.nickname));
+            if (!told.has(`${s.id}`) && !gang && !found) leaks.push(`${MAFIA_ROLE_NAME[role(b)]}에게 ${MAFIA_ROLE_NAME[s.role]}`);
+          }
+        }
+      }
+      ok(!leaks.length, '알면 안 되는 직업은 누구에게도 전송되지 않음', [...new Set(leaks)]);
+      ok(bs.every((b) => ['spy', 'medium', 'detective', 'mafia'].includes(role(b)) || !b.views.some((x) => (x as MafiaView).memo.length)), '알아낸 정보는 본인에게만');
       const police = bs.find((b) => role(b) === 'police')!;
       ok(bs.every((b) => b === police || !b.views.some((x) => (x as MafiaView).checks.length)), '조사 결과는 경찰에게만');
       ok(v(bs[0]).seats.every((s) => s.role), '종료 후 최종 역할 공개');
@@ -510,6 +594,7 @@ const tests: Record<string, () => Promise<void>> = {
     await sleep(50);
     ok(c.pass.points === 3 && !c.pass.eligible, '3P여도 교류 활동이 없으면 자격 없음');
     await c.lv({ op: 'wish', text: '<img src=x onerror=alert(1)> 졸업 축하해요', anon: false });
+    await sleep(80);
     ok(c.pass.eligible && c.got.some((g) => g.quest), '축하 메시지까지 → 추첨 자격 + QUEST 알림');
     ok(!(await b.lv({ op: 'wish', text: '짧', anon: false })).ok, '너무 짧은 메시지 거부');
     const wl = (await a.lv({ op: 'wishes' })) as unknown as { list: { id: number; hearts: number }[] };
@@ -565,6 +650,78 @@ const tests: Record<string, () => Promise<void>> = {
     ok(rs.ok, '백업 → 복원');
     bye([a2]);
     ad2.close();
+  },
+  async safe() {
+    const file = path.join(dir, 'level.json');
+    const ad = new Bot(0);
+    let tok = await ad.admin(PW);
+    const read = () => JSON.parse(readFileSync(file, 'utf8')) as { passes: Record<string, { acts: object; coins: number }>; wishes: { text: string }[]; winners: { id: number; no: number }[] };
+    // 1) 성공했다고 답한 직후 강제 종료해도 남아 있어야 함
+    const a = new Bot(next++, '저장');
+    await a.join();
+    ok((await a.lv({ op: 'wish', text: '전원이 나가도 남는 소원', anon: false })).ok, '소원 등록');
+    await ad.adm({ op: 'vrCert', no: a.no, game: 'beat', score: 1 });
+    await until(() => a.pass.acts.includes('vr') && a.pass.acts.includes('msg'), 2000, '인증');
+    const kept = { acts: [...a.pass.acts].sort(), coins: a.pass.coins, code: a.pass.code };
+    await crash();
+    ok(read().wishes.some((w) => w.text === '전원이 나가도 남는 소원'), '등록 직후 강제 종료 → 소원이 파일에 있음');
+    a.close();
+    ad.close();
+    await boot();
+    const a2 = new Bot(a.no, '저장', 1, a.uid);
+    ok((await a2.join()).ok && JSON.stringify([...a2.pass.acts].sort()) === JSON.stringify(kept.acts) && a2.pass.coins === kept.coins && a2.pass.code === kept.code, '강제 종료 뒤 재접속 → 활동·코인·복구 코드 그대로', [a2.pass.acts, a2.pass.coins]);
+    // 2) 저장할 수 없으면 성공이라고 하지 않음
+    const ad2 = new Bot(0);
+    tok = await ad2.admin(PW);
+    await sleep(500);
+    mkdirSync(`${file}.tmp`);
+    const bad = await a2.lv({ op: 'wish', text: '저장되지 않을 소원', anon: false });
+    ok(!bad.ok && bad.reason.includes('저장하지 못했어요'), '저장에 실패하면 실패라고 안내');
+    type I = { info: { saving: { error: string | null; snaps: number }; wishes: { text: string }[]; winners: { id: number }[] } };
+    const i1 = (await ad2.adm({ op: 'info' })) as unknown as I;
+    ok(i1.info.saving.error && !i1.info.wishes.some((w) => w.text === '저장되지 않을 소원'), '운영 화면에 저장 실패 표시 · 실패한 글은 남지 않음');
+    ok(((await (await fetch(`${URL_}/healthz`)).json()) as { saving: boolean }).saving === false, '상태 주소에도 저장 실패 표시');
+    rmSync(`${file}.tmp`, { recursive: true });
+    await sleep(2600);
+    const i2 = (await ad2.adm({ op: 'info' })) as unknown as I;
+    ok(!i2.info.saving.error, '저장이 가능해지면 스스로 회복');
+    // 3) 백업·복원
+    const auth = { authorization: `Bearer ${tok}` };
+    ok((await fetch(`${URL_}/api/admin/backup.json`)).status === 401, '운영진이 아니면 백업을 받을 수 없음');
+    const bk = (await (await fetch(`${URL_}/api/admin/backup.json`, { headers: auth })).json()) as { savedAt: number; winners: { id: number }[]; passes: Record<string, unknown> };
+    ok(bk.savedAt > 0, '백업에 저장 시각 포함');
+    const post = (body: unknown, q = '') => fetch(`${URL_}/api/admin/restore${q}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const count = () => Object.keys(read().passes).length;
+    const n0 = count();
+    ok((await post({ v: 1, passes: {}, wishes: [] })).status === 400 && (await post({ ...bk, passes: { 5: { no: 7 } } })).status === 400 && count() === n0, '깨진 백업은 거부하고 지금 기록을 건드리지 않음');
+    const w = { id: 9999, rank: 3, no: a.no, nickname: '저장', at: Date.now(), voided: null, claimed: false, prize: '' };
+    ok((await post({ ...bk, winners: [...bk.winners, w] })).ok, '복원');
+    const r409 = await post(bk);
+    ok(r409.status === 409 && read().winners.some((x) => x.id === 9999), '이미 뽑힌 당첨 기록이 사라지는 복원은 먼저 멈춤');
+    ok((await post(bk, '?force=1')).ok && !read().winners.some((x) => x.id === 9999), '한 번 더 확인하면 복원');
+    const { [String(a.no)]: _drop, ...rest } = bk.passes;
+    let out = false;
+    a2.sock.on('disconnect', () => (out = true));
+    ok((await post({ ...bk, passes: rest })).ok, '내 패스가 없는 기록으로 복원');
+    await sleep(300);
+    ok(out && (await fetch(`${URL_}/healthz`)).ok, '기록에 없는 접속자는 내보내고 서버는 계속 동작');
+    ok((await post(bk)).ok, '원래 기록으로 되돌리기');
+    ok(readdirSync(path.join(dir, 'backups')).filter((f) => f.includes('before-restore')).length >= 3, '복원할 때마다 직전 기록의 사본을 남김');
+    a2.close();
+    ad2.close();
+    await halt();
+    ok(readdirSync(path.join(dir, 'backups')).some((f) => f.includes('-stop')), '정상 종료 때 사본');
+    const full = read();
+    // 4) 기록 파일이 깨졌을 때
+    writeFileSync(file, readFileSync(file, 'utf8').slice(0, 300));
+    await boot();
+    ok(Object.keys(read().passes).length === Object.keys(full.passes).length && read().wishes.length === full.wishes.length, '깨진 파일 대신 최근 사본으로 시작');
+    ok(readdirSync(dir).some((f) => f.includes('.broken-')), '깨진 원본은 지우지 않고 보관');
+    await halt();
+    // 5) 기록 파일이 통째로 없어졌을 때
+    rmSync(file);
+    await boot();
+    ok(existsSync(file) && Object.keys(read().passes).length === Object.keys(full.passes).length, '파일이 없어져도 사본에서 되살림');
   },
   async ending() {
     const ad = new Bot(0);

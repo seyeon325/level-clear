@@ -10,6 +10,7 @@ import { Storage } from '../net/Network';
 import { CharacterPreview } from './CharacterPreview';
 import { App, whileOpen } from './App';
 import { btn, fill, h, icon, pixelImg, timeText } from './dom';
+import { sfx } from '../audio/Sound';
 import { soundControls } from '../audio/SoundPanel';
 
 export const passNo = (n: number) => `No.${String(n).padStart(3, '0')}`;
@@ -36,14 +37,15 @@ export function openPass(app: App) {
           'div',
           { class: 'stamp-row' },
           ...Array.from({ length: NEED_POINTS }, (_, i) => h('div', { class: `stamp ${p.points > i ? 'on' : ''}` }, p.points > i ? `${i + 1}P` : `${i + 1}`)),
-          h('div', { class: `stamp ${p.social ? 'on' : ''}` }, '소셜'),
+          h('div', { class: `stamp ${p.social ? 'on' : ''}` }, '교류'),
         ),
       ),
       p.won
         ? h('div', { class: 'state-box good' }, `${p.won.rank}등 당첨! ${p.won.name}`)
         : p.eligible
           ? h('div', { class: 'state-box good' }, '경품 추첨 자격을 얻었어요. 추첨 때 자리에 있어 주세요!')
-          : h('div', { class: 'state-box' }, `추첨에 참여하려면 ${NEED_POINTS}포인트 이상, 그리고 메시지나 Q&A에 한 번 이상 참여해요. `, p.points < NEED_POINTS ? `앞으로 ${NEED_POINTS - p.points}포인트` : '', p.points < NEED_POINTS && !p.social ? ' · ' : '', !p.social ? '소셜 활동 필요' : ''),
+          : h('div', { class: 'state-box' }, `추첨에 참여하려면 ${NEED_POINTS}포인트 이상, 그리고 교류 활동(소원 트리·작품 방명록·Q&A) 한 번 이상이 필요해요. `, p.points < NEED_POINTS ? `앞으로 ${NEED_POINTS - p.points}포인트` : '', p.points < NEED_POINTS && !p.social ? ' · ' : '', !p.social ? '교류 활동 필요' : ''),
+      p.eligible ? null : h('ul', { class: 'how' }, h('li', {}, 'VR 체험형 — VR 1회 + 소원이나 방명록'), h('li', {}, '웹 게임형 — 서로 다른 웹 게임 2종 + 소원이나 방명록'), h('li', {}, '교류 중심형 — 소원이나 방명록 + Q&A + 힐링 게임')),
       h('h3', { class: 'sub' }, '활동 기록'),
       h(
         'ul',
@@ -148,7 +150,7 @@ function itemGrid(app: App) {
 export async function openTree(app: App) {
   const { store } = app;
   const s = app.sheet('소원 트리', '하나 걸 때마다 장식이 하나씩 늘어요');
-  const text = h('textarea', { class: 'field', maxlength: WISH_MAX * 2, placeholder: '내년에 이루고 싶은 일', 'aria-label': '소원' });
+  const text = h('textarea', { class: 'field', maxlength: WISH_MAX * 2, placeholder: '내년에는 꼭 이루고 싶은 일', 'aria-label': '소원' });
   const cnt = h('span', { class: 'count' });
   const anon = h('input', { type: 'checkbox' });
   const msg = h('p', { class: 'err', role: 'status' });
@@ -175,7 +177,10 @@ export async function openTree(app: App) {
     const r = await app.net.lv(editing ? { op: 'wishEdit', id: editing, text: text.value, anon: anon.checked } : { op: 'wish', text: text.value, anon: anon.checked });
     send.disabled = false;
     msg.className = `err ${r.ok ? 'ok' : ''}`;
-    msg.textContent = r.ok ? (r.pending ? '운영진 확인 뒤에 트리에 걸려요.' : editing ? '고쳤어요.' : '트리에 걸었어요.') : r.reason;
+    if (r.ok && !editing && !r.pending) {
+      fill(msg, '소원이 트리에 걸렸어요.', h('br'), '교류 활동을 완료했습니다.', h('br'), '여러분의 메시지는 마지막 엔딩에서 함께 공개됩니다.');
+      sfx('tree.orn');
+    } else msg.textContent = r.ok ? (r.pending ? '교류 활동을 완료했습니다. 메시지는 운영진 확인 뒤에 트리에 걸려요.' : '고쳤어요.') : r.reason;
     if (!r.ok) return;
     text.value = '';
     editing = null;
@@ -223,7 +228,13 @@ export async function openTree(app: App) {
     );
   s.body.append(
     h('p', { class: 'wish-intro' }, '올해 좋았던 일이나 내년 소원을 적어 걸어주세요.', h('br'), '엔딩 때 트리에 불이 켜지면서 함께 공개돼요.'),
-    h('div', { class: 'row wish-start' }, ...['내년에는 ', '올해는 ', '선배님께 '].map((t) => btn(t.trim() + '…', () => ((text.value = t), upd(), text.focus()), 'sm ghost'))),
+    h('div', { class: 'row wish-start' }, ...([['올해는 ', '올해 가장 좋았던 순간이나 고마웠던 사람'], ['내년에는 ', '내년에 꼭 이루고 싶은 일'], ['선배님께 ', '졸업하는 선배님께 전하고 싶은 축하']] as const).map(([t, ph]) => btn(t.trim() + '…', () => {
+      // 이미 쓰던 글은 지우지 않음
+      if (!text.value.trim() || ['올해는', '내년에는', '선배님께'].includes(text.value.trim())) text.value = t;
+      text.placeholder = ph;
+      upd();
+      text.focus();
+    }, 'sm ghost'))),
     text,
     h('div', { class: 'row between' }, h('label', { class: 'check' }, anon, '익명으로'), cnt),
     h('div', { class: 'row between' }, h('span', { class: 'dim grow' }, `${WISH_MIN}자 이상 · 한 사람 ${WISH_PER_PERSON}장`), send),
@@ -243,7 +254,7 @@ function likeBtn(n: number, on: boolean, fn: () => void) {
 export async function openQa(app: App) {
   const { store } = app;
   const s = app.sheet('선배님 Q&A', '토크 라운지');
-  const input = h('textarea', { class: 'field', maxlength: ASK_MAX * 2, placeholder: '선배님께 궁금한 것', 'aria-label': '질문' });
+  const input = h('textarea', { class: 'field', maxlength: ASK_MAX * 2, placeholder: '예) 졸업작품 주제는 어떻게 정하셨어요?', 'aria-label': '질문' });
   input.style.minHeight = '66px';
   const anon = h('input', { type: 'checkbox', checked: true });
   const msg = h('p', { class: 'err', role: 'status' });
@@ -257,7 +268,7 @@ export async function openQa(app: App) {
     const r = await app.net.lv({ op: 'ask', text: input.value, anon: anon.checked });
     send.disabled = false;
     msg.className = `err ${r.ok ? 'ok' : ''}`;
-    msg.textContent = r.ok ? '질문을 올렸어요.' : r.reason;
+    msg.textContent = r.ok ? '질문을 올렸어요. 교류 활동을 완료했습니다.' : r.reason;
     if (r.ok) {
       input.value = '';
       sort = 'new';
@@ -347,7 +358,7 @@ export function openDraw(app: App) {
         ? h('div', { class: 'state-box good' }, `축하해요! ${p.won.rank}등 — ${p.won.name}`)
         : p.eligible
           ? h('div', { class: 'state-box good' }, `참여 자격 완료. 추첨 번호는 패스 번호 ${passNo(p.no)} 예요.`)
-          : h('div', { class: 'state-box' }, `아직 자격이 없어요. 포인트 ${p.points}/${NEED_POINTS} · 소셜 활동 ${p.social ? '완료' : '필요'}`),
+          : h('div', { class: 'state-box' }, `아직 자격이 없어요. 포인트 ${p.points}/${NEED_POINTS} · 교류 활동 ${p.social ? '완료' : '필요'}`),
       h('ul', { class: 'lines prize-list' }, ...PRIZES.map((z) => h('li', {}, h('b', {}, `${z.rank}등`), h('span', {}, z.name), h('span', { class: 'dim' }, `${z.count}명`)))),
       h('p', { class: 'dim' }, '자격이 있는 사람은 모두 같은 확률이에요. 추첨 때 자리에 없으면 다시 뽑아요.'),
       w.length ? h('h3', { class: 'sub' }, '당첨자') : null,
@@ -382,7 +393,7 @@ export function openInfo(app: App) {
         : tab === 1
           ? [
               h('ul', { class: 'how' }, h('li', {}, 'VR 게임 2포인트'), h('li', {}, '웹 게임 1포인트 — 서로 다른 게임마다'), h('li', {}, '소원 트리 또는 작품 방명록 1포인트'), h('li', {}, '선배님 Q&A 1포인트')),
-              h('div', { class: 'state-box' }, `${NEED_POINTS}포인트 이상 모으고, 메시지나 Q&A에 한 번 이상 참여하면 추첨에 들어가요. 이기고 지는 건 상관없어요.`),
+              h('div', { class: 'state-box' }, `${NEED_POINTS}포인트 이상 모으고, 교류 활동(소원 트리·작품 방명록·Q&A)에 한 번 이상 참여하면 추첨에 들어가요. 이기고 지는 건 상관없어요.`),
             ]
           : GAMES.map((g) => h('div', {}, h('strong', {}, g.name), h('span', { class: 'dim' }, `  ${g.min === g.max ? g.max : `${g.min}~${g.max}`}명 · ${g.time}`), h('ul', { class: 'how' }, ...g.how.map((x) => h('li', {}, x)))))),
     );

@@ -73,7 +73,7 @@ export class GameScreen {
         'header',
         { class: 'g-head' },
         h('button', { type: 'button', class: 'icon-btn small', 'aria-label': '게임 나가기', onclick: () => this.leave(def.healing || watch) }, icon('close')),
-        h('div', { class: 'g-name' }, h('strong', {}, def.name), watch ? h('small', {}, '관전') : null),
+        h('div', { class: 'g-name' }, h('strong', {}, def.name), h('small', {}, watch ? '관전' : r.members.some((m) => m.bot) ? '연습 모드 · 포인트 획득 없음' : store.pass?.acts.includes(`g:${def.id}`) ? '활동 인증 완료' : '참여하면 +1P')),
         this.time,
         talk ? null : h('button', { type: 'button', class: 'icon-btn small', 'aria-label': '방 채팅', onclick: () => this.toggleChat() }, icon('chat')),
       ),
@@ -166,7 +166,7 @@ export class GameScreen {
         mine ? h('small', {}, mine.win ? 'STAGE CLEAR' : 'NICE PLAY') : null,
         h('h2', {}, res.title),
         h('p', { class: 'dim' }, res.sub),
-        r.members.some((m) => m.bot) ? h('p', { class: 'dim' }, '봇과 함께한 연습 판이라 포인트와 코인은 없어요.') : null,
+        r.members.some((m) => m.bot) ? h('p', { class: 'dim' }, '연습 모드 · 포인트 획득 없음') : mine && store.pass?.acts.includes(`g:${r.game as GameId}`) ? h('p', { class: 'ok' }, '이 게임 활동 인증 완료') : null,
         h('ul', { class: 'lines' }, ...res.lines.map((l) => h('li', { class: l.win ? 'win' : '' }, h('span', { class: 'grow' }, l.name), h('span', { class: 'dim' }, l.text), l.win ? h('span', { class: 'tag gold' }, '승리') : null))),
         h(
           'div',

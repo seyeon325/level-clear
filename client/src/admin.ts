@@ -1,5 +1,6 @@
 /** 운영자 화면 (/admin) — 모든 조작은 서버가 로그인 토큰을 확인한 뒤 처리 */
 import {
+  GAMES,
   ACTIVITY_IDS, ACTIVITY_NAME, BASE_ITEMS, ENDING_NAME, ENDING_ORDER, GAME_BY_ID, ITEM_INFO, MODE_NAME, MODES, NOTE_KIND, PRIZES, SCREEN_NAME, SCREEN_VIEWS, workImg, workSceneMs, wishMs, ENDING_MS,
   type AdminInfo, type AdminPass, type AdmReq, type ItemId, type Mode, type ScreenView,
 } from '../../shared/level';
@@ -37,6 +38,16 @@ interface SavedBackup {
   n: number;
   body: string;
 }
+
+/** 자유 활동 시간대별 추천 문구 */
+const TIPS: [string, string][] = [
+  ['17:30', '자유 활동 시작! 위쪽 ‘바로 놀기’로 타일 점령전이나 피구부터 해보세요.'],
+  ['17:37', '숨바꼭질, 마피아, 라이어 게임을 할 차례! 게임 방에서 골라보세요.'],
+  ['17:45', '잠깐 쉬어가요. 눈 치우기, 발굴 작업실, 애프터 갤러리, 푸드코트가 열려 있어요.'],
+  ['17:53', '왼쪽 위 패스를 눌러보세요. 3포인트와 교류 활동 한 번이면 추첨에 들어가요.'],
+  ['18:00', '마지막 게임 시간이에요. 하던 판을 마무리해주세요. VR도 곧 마감해요.'],
+  ['18:05', '추첨 자격을 확인합니다. 안 된 활동이 있으면 지금 운영진에게 알려주세요.'],
+];
 
 export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
   const net = new Network();
@@ -159,6 +170,14 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
         h('h2', {}, '공지'), row(text, b('보내기', send, 'main')),
         h('h2', {}, '게임 방'),
         row(h('span', {}, e.roomsLocked ? '새 게임 시작이 잠겨 있어요.' : '새 게임을 시작할 수 있어요.'), b(e.roomsLocked ? '잠금 풀기' : '새 게임 잠그기', () => run({ op: 'lockRooms', v: !e.roomsLocked })), b(e.bots ? '연습 봇 끄기' : '연습 봇 켜기', () => run({ op: 'botsOn', v: !e.bots }, e.bots ? '연습 봇을 껐어요' : '연습 봇을 켰어요')), b('모든 방 닫기', () => ask(`방 ${info.rooms.length}개를 모두 닫고 참가자를 마을로 돌려보낼까요?\n진행 중인 게임 ${playing().length}개는 결과 없이 끝나요.`) && run({ op: 'closeAll' }, '모든 방을 닫았어요'), 'warn')),
+        row(...GAMES.map((g) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !info.closedGames.includes(g.id), onchange: (ev) => {
+          const on = (ev.target as HTMLInputElement).checked;
+          void run({ op: 'closeGames', games: on ? info.closedGames.filter((x) => x !== g.id) : [...info.closedGames, g.id] }, `${g.name} 새로 시작을 ${on ? '열었어요' : '막았어요'}`);
+        } }), g.name))),
+        row(b('17:48 마피아 새로 시작 막기', () => run({ op: 'closeGames', games: [...new Set([...info.closedGames, 'mafia' as const])] }, '마피아 새로 시작을 막았어요')), b('18:00 힐링 게임만 남기기', () => run({ op: 'closeGames', games: GAMES.filter((g) => !g.healing).map((g) => g.id) }, '힐링 게임만 새로 시작할 수 있어요')), b('모두 열기', () => run({ op: 'closeGames', games: [] }, '모든 게임을 열었어요'))),
+        h('p', { class: 'dim' }, '체크를 끄면 새로 시작만 막혀요. 하고 있던 판은 끝까지 할 수 있어요.'),
+        h('h2', {}, '시간대별 추천 (누르면 모두에게 공지돼요)'),
+        ...TIPS.map(([t, msg]) => row(h('b', {}, t), h('span', { style: 'flex:1;min-width:220px' }, msg), b('보내기', () => run({ op: 'notice', text: msg }, '공지를 보냈어요')))),
         h('h2', {}, '시간표'), sched,
       ];
     },
@@ -260,18 +279,18 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
       const fit = async () => {
         let f = 1;
         const at = () => [Math.max(2000, Math.round(35 * f) * 100), Math.max(2000, Math.round(42 * f) * 100)] as const;
-        while (f > 0.4 && length(...at()) > 300_000) f -= 0.02;
+        while (f > 0.4 && length(...at()) > 240_000) f -= 0.02;
         const [p, w] = at();
-        const left = length(p, w) - 300_000;
+        const left = length(p, w) - 240_000;
         await run({ op: 'endingSet', perMs: p, workMs: w }, '길이를 맞췄어요');
-        if (left > 0) say(`가장 빠르게 해도 5분을 ${Math.ceil(left / 1000)}초 넘어요. 메시지나 작품을 조금 빼주세요.`, true);
+        if (left > 0) say(`가장 빠르게 해도 4분을 ${Math.ceil(left / 1000)}초 넘어요. 메시지나 작품을 조금 빼주세요.`, true);
       };
       const per = inp({ type: 'number', step: '0.5', min: '2', max: '10', value: String(e.perMs / 1000), style: 'width:90px' });
       const wm = inp({ type: 'number', step: '0.5', min: '2', max: '15', value: String(e.workMs / 1000), style: 'width:90px' });
       const cmd = (label: string, c: 'next' | 'prev' | 'replay' | 'skip') => b(label, () => run({ op: 'ending', cmd: c }), '', { disabled: !on });
       return [
         h('p', {}, `메시지 ${ws.length}개, 작품 ${wk.length}점 · 자동으로 틀면 약 ${Math.floor(ms / 60000)}분 ${Math.round((ms % 60000) / 1000)}초`),
-        ms > 300_000 ? row(h('span', { class: 'dim' }, '시간표(5분)보다 길어요.'), b('5분에 맞추기', fit, '', { disabled: on })) : null,
+        ms > 240_000 ? row(h('span', { class: 'dim' }, '시간표(4분)보다 길어요.'), b('4분에 맞추기', fit, '', { disabled: on })) : null,
         row(on && !e.preview ? null : b('엔딩 시작', () => ask(`모든 휴대폰과 큰 화면에서 엔딩을 시작할까요?${playing().length ? `\n진행 중인 게임 ${playing().length}개는 멈춰요.` : ''}`) && run({ op: 'ending', cmd: 'start' }), 'main big'), on ? b('엔딩 끝내기', () => (e.preview || ask('엔딩을 끝내고 마을로 돌아갈까요?')) && run({ op: 'ending', cmd: 'end' }), 'warn big') : null),
         row(h('strong', {}, `지금: ${ENDING_NAME[e.phase]}${e.total ? ` ${e.idx + 1}/${e.total}` : ''}${e.preview ? ' (미리보기)' : ''}${e.paused ? ' · 멈춤' : ''}`)),
         row(cmd('이전', 'prev'), b(e.paused ? '계속' : '일시정지', () => run({ op: 'ending', cmd: e.paused ? 'resume' : 'pause' }), '', { disabled: !on }), cmd('다음', 'next'), cmd('이 장면 처음부터', 'replay'), cmd('이 장면 건너뛰기', 'skip')),
@@ -298,11 +317,13 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
         h('h2', {}, '내보내기 (엑셀에서 열려요)'),
         row(...([['wishes', '소원 트리'], ['notes', '작품 방명록'], ['asks', 'Q&A'], ['passes', '참가자·활동'], ['winners', '당첨자'], ['vr', 'VR 기록']] as const).map(([k, n]) => b(n, () => download(`/api/admin/csv/${k}`, `levelclear-${k}.csv`)))),
         h('h2', {}, '백업'), h('p', { class: 'dim' }, '이 화면을 켜 두면 1분마다 이 브라우저에 자동으로 저장돼요. 서버가 재시작돼 기록이 사라지면 맨 위에 복원 버튼이 떠요.'),
+        row(h('span', { class: info.saving.error ? 'err' : 'ok' }, info.saving.error ? `저장 실패 ${info.saving.fails}번: ${info.saving.error}` : `서버 저장 정상 · 마지막 ${hm(info.saving.okAt)}`), h('span', {}, `서버 사본 ${info.saving.snaps}개${info.saving.snapAt ? ` (마지막 ${hm(info.saving.snapAt)})` : ''}`), h('span', { class: info.saving.disk === false ? 'err' : '' }, info.saving.disk === null ? '이 컴퓨터에 저장 중' : info.saving.disk ? '별도 디스크에 저장 중' : '임시 공간에 저장 중'), b('서버에 사본 남기기', () => run({ op: 'snapshot' }, '사본을 남겼어요'))),
+        h('p', { class: 'dim' }, '파일로 받아두면 좋은 때: 행사 시작 · Q&A 끝 · 자유 활동 중간 · 자격 확정 뒤 · 추첨 직전 · 추첨 직후 · 행사 끝'),
         row(h('span', {}, bk ? `마지막 자동 저장 ${hm(bk.at)} · 패스 ${bk.n}개` : '아직 자동 저장이 없어요'), b('지금 저장', async () => ((await autoBackup(true)) ? say('저장했어요') : say('저장하지 못했어요', true), show(true))), b('파일로 받기', () => download('/api/admin/backup.json', 'levelclear-backup.json'))),
         row(file, b('이 파일로 복원', async () => {
           const f = file.files?.[0];
           if (!f) return say('백업 파일을 골라주세요.', true);
-          if (ask('지금 서버 기록을 이 파일 내용으로 바꿀까요? 지금 기록은 사라져요.')) await restore(await f.text());
+          await restore(await f.text());
         }, 'warn')),
         h('h2', {}, '로그인'), row(b('로그아웃', async () => {
           await fetch('/api/admin/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
@@ -404,16 +425,29 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
     const text = await r.text();
     return put(BACKUP, JSON.stringify({ at: Date.now(), n: info.passes.length, body: text } satisfies SavedBackup));
   };
-  const restore = async (text: string) => {
-    const r = (await fetch('/api/admin/restore', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: text }).then((x) => x.json()).catch(() => ({ ok: false }))) as { ok: boolean; reason?: string };
+  const restore = async (text: string, force = false): Promise<void> => {
+    let sum = '';
+    try {
+      const d = JSON.parse(text) as { passes: object; wishes: unknown[]; winners: unknown[]; savedAt?: number };
+      sum = `${d.savedAt ? `${hm(d.savedAt)}에 저장한 ` : ''}패스 ${Object.keys(d.passes).length}개, 메시지 ${d.wishes.length}개, 당첨 ${d.winners.length}건`;
+    } catch {
+      return say('백업 파일을 읽지 못했어요.', true);
+    }
+    if (!force && !ask(`지금 서버 기록(패스 ${info.passes.length}개, 메시지 ${info.wishes.length}개, 당첨 ${info.winners.length}건)을\n${sum}으로 바꿀까요?\n\n지금 기록은 서버에 사본을 남긴 뒤 바꿔요.${playing().length ? `\n진행 중인 게임 ${playing().length}개는 결과 없이 끝나요.` : ''}`)) return;
+    const r = (await fetch(`/api/admin/restore${force ? '?force=1' : ''}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: text }).then((x) => x.json()).catch(() => ({ ok: false }))) as { ok: boolean; reason?: string; code?: string };
+    if (r.code === 'winners' && ask(`${r.reason}\n\n그래도 복원하면 이 당첨 기록은 사라지고, 같은 사람이 다시 뽑힐 수 있어요. 정말 복원할까요?`)) return restore(text, true);
     if (r.ok) say('복원했어요');
     else say(r.reason ?? '복원하지 못했어요.', true);
     ignoreLoss = r.ok;
     await refresh(true);
   };
+  let bootOk = false;
   const drawWarn = () => {
     const k = lost();
-    warn.classList.toggle('hidden', !k);
+    const s = info.saving;
+    const t = s.error ? `서버가 기록을 저장하지 못하고 있어요! 바로 ‘자료’ 탭에서 백업 파일을 받아두세요. (${s.error})` : s.boot && !bootOk ? s.boot : s.disk === false ? '지금 서버는 임시 공간에 저장하고 있어요. 다시 배포하면 기록이 사라져요. Render에서 디스크(/var/data)를 연결해주세요.' : '';
+    warn.classList.toggle('hidden', !k && !t);
+    if (!k && t) return void fill(warn, t, s.error ? b('백업 파일 받기', () => download('/api/admin/backup.json', 'levelclear-backup.json'), 'main') : s.boot && !bootOk ? b('확인했어요', () => ((bootOk = true), drawWarn())) : null);
     if (k) fill(warn, `서버가 다시 켜지면서 기록이 줄었어요. (지금 ${info.passes.length}명 / ${hm(k.at)} 저장본 ${k.n}명)`, b('저장본으로 복원', () => restore(k.body), 'main'), b('이대로 두기', () => {
       ignoreLoss = true;
       drawWarn();

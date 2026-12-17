@@ -53,8 +53,8 @@ export interface RoomHooks {
   /** 게임 화면으로 들어감/나옴 (마을 채널 구독 전환) */
   enterGame(playerId: number, game: SpaceId): void;
   exitGame(playerId: number): void;
-  /** 새 게임을 시작할 수 없는 이유 */
-  startBlock(): string | null;
+  /** 새 게임을 시작할 수 없는 이유 (게임마다 닫을 수도 있음) */
+  startBlock(game?: GameId): string | null;
   /** 연습 봇 허용 여부 */
   botsOn(): boolean;
   finished(game: GameId, o: Outcome): void;
@@ -227,7 +227,7 @@ export class RoomManager {
     const def = GAME_BY_ID[game];
     if (!def) return fail('알 수 없는 게임이에요.');
     if (this.of.has(pid)) return fail('먼저 지금 있는 방에서 나와주세요.');
-    const block = this.hooks.startBlock();
+    const block = this.hooks.startBlock(game);
     if (block) return fail(block);
     if (this.rooms.size > 60) return fail('방이 너무 많아요. 기존 방에 참여해주세요.');
     const m = Math.max(def.min, Math.min(def.max, Math.round(max) || def.max));
@@ -348,7 +348,7 @@ export class RoomManager {
     if (!r || r === this.expo) return fail('방에 있지 않아요.');
     if (r.hostId !== pid) return fail('방장만 시작할 수 있어요.');
     if (r.phase === 'playing') return fail('이미 진행 중이에요.');
-    const block = this.hooks.startBlock();
+    const block = this.hooks.startBlock(r.game as GameId);
     if (block) return fail(block);
     const def = GAME_BY_ID[r.game as GameId];
     const ps = this.playersOf(r);
@@ -424,17 +424,21 @@ export class RoomManager {
     const block = this.hooks.startBlock();
     if (block) return fail(block);
     if (this.of.has(pid)) return fail('먼저 지금 있는 방에서 나와주세요.');
-    const real = (r: GRoom) => this.playersOf(r).filter((m) => !m.bot).length;
+    const real = (r: GRoom) => this.playersOf(r).filter((m) => !m.bot && !m.away).length;
+    const need = (r: GRoom) => Math.max(0, GAME_BY_ID[r.game as GameId].min - real(r) - 1);
     const open = [...this.rooms.values()]
-      .filter((r) => r !== this.expo && r.phase === 'lobby' && !r.code && QUICK.concat('mafia', 'liar').includes(r.game as GameId) && real(r) < r.max)
-      .sort((a, b) => real(b) - real(a));
+      .filter((r) => r !== this.expo && r.phase === 'lobby' && !r.code && QUICK.concat('mafia', 'liar').includes(r.game as GameId) && real(r) < r.max && !this.hooks.startBlock(r.game as GameId))
+      // 곧 시작할 수 있는 방(모자란 인원이 적은 방) 먼저, 같으면 사람이 많은 방
+      .sort((a, b) => need(a) - need(b) || real(b) - real(a));
     for (const r of open) {
       if (!this.join(pid, r.id, undefined, false).ok) continue;
       r.members.get(pid)!.ready = true;
       this.push(r);
       return OK;
     }
-    const game = QUICK[this.quickN++ % QUICK.length];
+    const can = QUICK.filter((g) => !this.hooks.startBlock(g));
+    if (!can.length) return fail('지금 바로 열 수 있는 게임이 없어요. 눈 치우기나 발굴 작업실은 어때요?');
+    const game = can[this.quickN++ % can.length];
     const ok = this.create(pid, game, `바로 놀기 · ${GAME_BY_ID[game].name}`, GAME_BY_ID[game].max, false, {});
     if (!ok.ok) return ok;
     const r = this.roomOf(pid)!;
@@ -445,7 +449,7 @@ export class RoomManager {
   private quickN = 0;
   private autoStart(r: GRoom, now: number) {
     const n = this.playersOf(r).filter((m) => !m.away).length;
-    const go = n >= GAME_BY_ID[r.game as GameId].min && !this.hooks.startBlock();
+    const go = n >= GAME_BY_ID[r.game as GameId].min && !this.hooks.startBlock(r.game as GameId);
     if (!go) {
       if (r.autoAt) (r.autoAt = 0), this.push(r);
       return;

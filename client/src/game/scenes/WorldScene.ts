@@ -147,7 +147,14 @@ export class WorldScene extends Phaser.Scene {
       }),
       store.on('fx', (ev) => this.playFx(ev)),
       store.on('table', () => this.drawTableFood()),
-      store.on('event', (e, p) => e.wishes !== p.wishes && this.lightTree(e.wishes)),
+      store.on('event', (e, p) => {
+        if (e.wishes === p.wishes) return;
+        this.lightTree(e.wishes);
+        if (e.wishes > p.wishes && this.time.now - this.wishPop > 6000) {
+          this.wishPop = this.time.now;
+          this.ctx.overlay.pop(WORLD.spots.tree.x, WORLD.spots.tree.y - 120, '새 소원이 걸렸어요', '#f2d08e');
+        }
+      }),
     );
     this.rebuildAvatars();
     this.drawTableFood();
@@ -304,6 +311,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /** 메시지 한 장마다 트리 장식 하나 */
+  private wishPop = -1e5;
   private lightTree(n: number) {
     drawTreeDeco(this, Math.min(n, ORNAMENTS.length));
     const a = 0.16 + Math.min(1, n / 60) * 0.3;

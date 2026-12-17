@@ -212,8 +212,10 @@ export class EndingShow {
         'div',
         { class: 'sh-in sh-final' },
         h('div', { class: 'sh-ex' }, h('div', { class: 'sh-words' }, ...words()), h('p', {}, '2026 GRADUATION EXHIBITION')),
-        logo(6),
+        h('p', { class: 'sh-mid' }, '한 학기 동안 모두 수고 많으셨습니다.', h('br'), '4학년 선배님들의 새로운 시작을 응원합니다.'),
         h('p', { class: 'sh-px' }, 'THANK YOU, PLAYERS.'),
+        logo(4),
+        h('p', { class: 'sh-px' }, 'SEE YOU AT THE NEXT STAGE.'),
       ),
     );
     if (this.mode === 'player')

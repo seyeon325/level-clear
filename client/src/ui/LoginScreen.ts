@@ -114,7 +114,7 @@ export function showLogin(parent: HTMLElement, net: Network, reason = ''): Promi
     const bg = new VillageBackdrop();
 
     const no = h('input', { class: 'field', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 3, placeholder: '예) 12', autocomplete: 'off', 'aria-label': '플레이어 패스 번호' });
-    const nick = h('input', { class: 'field', maxlength: NICK_MAX * 2, placeholder: `${NICK_MAX}자 이내`, autocomplete: 'off', 'aria-label': '닉네임' });
+    const nick = h('input', { class: 'field', maxlength: NICK_MAX * 2, placeholder: '비우면 플레이어+번호', autocomplete: 'off', 'aria-label': '닉네임' });
     if (saved) {
       no.value = saved.pass ? String(saved.pass) : '';
       nick.value = saved.nickname;
@@ -180,9 +180,8 @@ export function showLogin(parent: HTMLElement, net: Network, reason = ''): Promi
       e.preventDefault();
       if (busy) return;
       const pass = Number(no.value.replace(/\D/g, ''));
-      const name = nick.value.trim();
+      const name = nick.value.trim() || (pass ? `플레이어${pass}` : '');
       if (!pass) return void ((err.textContent = '플레이어 패스에 적힌 번호를 입력해주세요.'), no.focus());
-      if (!name) return void ((err.textContent = '닉네임을 입력해주세요.'), nick.focus());
       if (grade === null) return void (err.textContent = '학년을 골라주세요.');
       const profile: Profile = { nickname: name, grade, gradeText: grade === 0 ? etc.value.trim() : '', look, pass };
       busy = true;
@@ -218,6 +217,7 @@ export function showLogin(parent: HTMLElement, net: Network, reason = ''): Promi
           'form',
           { class: 'login-box', onsubmit: submit, novalidate: true },
           h('div', { class: 'login-two' }, h('label', {}, h('span', {}, '패스 번호'), no), h('label', {}, h('span', {}, '닉네임'), nick)),
+          h('p', { class: 'login-note' }, '입장할 때 받은 실물 패스의 번호만 적어주세요. 닉네임과 캐릭터는 그대로 두고 시작해도 돼요.'),
           h('div', {}, h('span', { class: 'lbl' }, '학년'), gradeRow),
           etc,
           h('div', {}, h('span', { class: 'lbl' }, '캐릭터'), h('div', { class: 'look-pick' }, h('div', { class: 'look-big' }, big.canvas, bigName), grid)),

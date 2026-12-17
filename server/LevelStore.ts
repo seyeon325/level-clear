@@ -12,11 +12,11 @@ import { foodDef } from '../shared/foods';
 import {
   ACTIVITY_IDS, ACTIVITY_NAME, ACTIVITY_POINT, BASE_ITEMS, COIN, DEFAULT_SCHEDULE, DEFAULT_VR, ENDING_NOTES_PER_WORK, passStatus, PRESET_QUESTIONS, PRIZE_BY_RANK,
   WISH_PER_PERSON,
-  type ActivityId, type AdminPass, type AdminQuestion, type AdminWish, type AdminWorkNote, type EndingWork, type ItemId, type Mode, type MyPass, type NoteKind,
+  type ActivityId, type GameId, type AdminPass, type AdminQuestion, type AdminWish, type AdminWorkNote, type EndingWork, type ItemId, type Mode, type MyPass, type NoteKind,
   type Question, type ScheduleRow, type ScreenView, type VrGame, type VrQueueRow, type VrRecord, type VrState, type Winner, type WinnerRecord, type Wish, type Work, type WorkNote,
 } from '../shared/level';
 import type { FoodId, Grade } from '../shared/protocol';
-import { JsonFile } from './JsonFile';
+import { JsonFile, type SaveState } from './JsonFile';
 
 export interface PassRec {
   no: number;
@@ -102,6 +102,10 @@ interface Data {
   mode: Mode;
   screen: ScreenView;
   roomsLocked: boolean;
+  /** 새로 시작할 수 없게 닫아 둔 게임 */
+  closedGames: GameId[];
+  /** 한 번만 하는 데이터 손질 표시 */
+  fix: number;
   bots: boolean;
   preReview: boolean;
   schedule: ScheduleRow[];
@@ -136,6 +140,8 @@ function fresh(): Data {
     mode: 'entry',
     screen: 'start',
     roomsLocked: false,
+    closedGames: [],
+    fix: 1,
     bots: true,
     preReview: false,
     schedule: DEFAULT_SCHEDULE.map((r) => ({ ...r })),
@@ -145,6 +151,7 @@ function fresh(): Data {
 
 type R<T = object> = ({ ok: true } & T) | { ok: false; reason: string; code?: 'bound' };
 const no = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
+const SAVE_FAIL = '기록을 저장하지 못했어요. 잠시 뒤 다시 해보고, 계속 안 되면 운영진에게 알려주세요.';
 
 export interface Granted {
   text: string;
@@ -164,9 +171,20 @@ export class LevelStore {
   constructor(file: string) {
     this.d = fresh();
     this.file = new JsonFile(file, () => this.d);
-    const raw = this.file.read();
-    if (raw) this.load(raw);
+    const raw = this.file.read((r) => LevelStore.check(r) === null);
+    if (raw) {
+      this.load(raw);
+      this.file.snapshot('start', true); // 켜질 때 읽은 정상 기록을 먼저 사본으로
+    }
     if (!this.d.asks.length) this.seedQuestions();
+    this.file.flush();
+    setInterval(() => this.file.snapshot('auto'), 3 * 60_000).unref();
+  }
+  get saving(): SaveState {
+    return this.file.state;
+  }
+  snapshot(tag: string) {
+    return this.file.snapshot(tag, true);
   }
 
   private seedQuestions() {
@@ -174,10 +192,30 @@ export class LevelStore {
       this.d.asks.push({ id: this.id(), no: null, nickname: '예비 질문', anon: false, text, at: 0, likes: [], status: 'open', hidden: false });
   }
 
-  load(raw: unknown): boolean {
+  /** 기록 파일의 모양 검사. 문제가 있으면 이유 */
+  static check(raw: unknown): string | null {
     const r = raw as Partial<Data> | null;
-    if (!r || r.v !== 1 || typeof r.passes !== 'object' || !Array.isArray(r.wishes)) return false;
-    this.d = { ...fresh(), ...r, v: 1 };
+    if (!r || typeof r !== 'object' || r.v !== 1) return 'LEVEL CLEAR! 백업 파일이 아니에요.';
+    if (!r.passes || typeof r.passes !== 'object' || Array.isArray(r.passes)) return '참가자 기록이 없어요.';
+    for (const k of ['wishes', 'asks', 'notes', 'winners', 'vrRecords', 'vrQueue'] as const) if (!Array.isArray(r[k])) return `${k} 기록이 없어요.`;
+    for (const [k, p] of Object.entries(r.passes))
+      if (!p || p.no !== Number(k) || typeof p.nickname !== 'string' || !Number.isFinite(p.coins) || !p.acts || typeof p.acts !== 'object' || !p.inv || typeof p.inv !== 'object') return `No.${k} 참가자 기록이 깨져 있어요.`;
+    if (r.winners!.some((w) => ![1, 2, 3].includes(w?.rank) || !Number.isInteger(w?.no))) return '당첨 기록이 깨져 있어요.';
+    if (!Number.isFinite(r.nextId)) return '번호 기록이 없어요.';
+    return null;
+  }
+
+  load(raw: unknown): boolean {
+    if (LevelStore.check(raw)) return false;
+    const { savedAt: _s, app: _a, ...r } = raw as Partial<Data> & { savedAt?: number; app?: string };
+    this.d = { ...fresh(), ...r, v: 1, fix: r.fix ?? 0 };
+    if (!Array.isArray(this.d.closedGames)) this.d.closedGames = [];
+    if (this.d.fix < 1) {
+      // 첫 배포 때 기본값(1~70, 예전 시간표)이 그대로 저장돼 있으면 최종본으로
+      if (this.d.issued[0] === 1 && this.d.issued[1] === 70) this.d.issued = [1, Math.max(80, ISSUED[1])];
+      if (this.d.schedule.some((x) => x.time === '18:22' || x.time === '17:10')) this.d.schedule = DEFAULT_SCHEDULE.map((x) => ({ ...x }));
+      this.d.fix = 1;
+    }
     if (!Array.isArray(this.d.works) || !this.d.works.length) this.d.works = officialWorks();
     for (const p of Object.values(this.d.passes)) {
       p.items ??= [];
@@ -190,8 +228,24 @@ export class LevelStore {
   save() {
     this.file.save();
   }
-  flush() {
-    this.file.flush();
+  /** 바로 디스크에 저장하고 성공 여부 */
+  flush(): boolean {
+    return this.file.flush();
+  }
+  /** 활동 인증처럼 한꺼번에 여러 개가 생기는 중요한 기록: 같은 순간의 것을 모아 곧바로 한 번에 저장 */
+  private soon: ((ok: boolean) => void)[] = [];
+  private commit(done: (ok: boolean) => void) {
+    this.soon.push(done);
+    if (this.soon.length > 1) return;
+    setImmediate(() => {
+      const l = this.soon;
+      this.soon = [];
+      const ok = this.flush();
+      for (const f of l) f(ok);
+    });
+  }
+  backup() {
+    return { app: 'level-clear', savedAt: Date.now(), ...this.d };
   }
   private id() {
     return this.d.nextId++;
@@ -221,6 +275,7 @@ export class LevelStore {
       if (p.recover !== rec.code) return { ok: false, code: 'bound', reason: '복구 코드가 맞지 않아요.' };
     }
     const first = !rec?.firstAt;
+    const before = rec ? { ...rec } : null;
     if (!rec) rec = this.d.passes[p.no] = this.blank(p.no);
     rec.owner = p.owner;
     rec.nickname = p.nickname;
@@ -230,8 +285,12 @@ export class LevelStore {
     if (first) {
       rec.firstAt = Date.now();
       rec.coins += COIN.entry;
-    }
-    this.save();
+      if (!this.flush()) {
+        if (before) this.d.passes[p.no] = before;
+        else delete this.d.passes[p.no];
+        return no(SAVE_FAIL);
+      }
+    } else this.save();
     return { ok: true, pass: rec, first };
   }
 
@@ -248,9 +307,9 @@ export class LevelStore {
     const rec = (this.d.passes[n] ??= this.blank(n));
     rec.nickname = nickname;
     rec.grade = grade;
-    this.save();
+    const ok = this.flush();
     this.onPass(n);
-    return { ok: true };
+    return ok ? { ok: true } : no(SAVE_FAIL);
   }
 
   unbind(n: number): R {
@@ -285,16 +344,18 @@ export class LevelStore {
     const before = passStatus(this.actsOf(p)).eligible;
     p.acts[a] = { at: Date.now(), by };
     const after = passStatus(this.actsOf(p)).eligible;
-    this.save();
-    this.onGrant(n, { text: ACTIVITY_NAME(a), points: ACTIVITY_POINT(a), quest: !before && after });
-    this.onPass(n);
+    // 디스크에 남은 것을 확인한 뒤 본인에게 알림
+    this.commit((ok) => {
+      this.onGrant(n, ok ? { text: ACTIVITY_NAME(a), points: ACTIVITY_POINT(a), quest: !before && after } : { text: `${ACTIVITY_NAME(a)} 인증이 아직 저장되지 않았어요. 운영진에게 알려주세요.` });
+      this.onPass(n);
+    });
     return true;
   }
   revokeAct(n: number, a: ActivityId) {
     const p = this.pass(n);
     if (!p?.acts[a]) return;
     delete p.acts[a];
-    this.save();
+    this.flush();
     this.onPass(n);
   }
 
@@ -379,7 +440,10 @@ export class LevelStore {
     if (this.d.wishes.filter((w) => w.no === n).length >= WISH_PER_PERSON) return no(`한 사람이 ${WISH_PER_PERSON}장까지 남길 수 있어요. 이미 쓴 메시지는 고칠 수 있어요.`);
     const w: WishRec = { id: this.id(), no: n, nickname: p.nickname, anon, text, at: Date.now(), hearts: [], hidden: false, pending: this.d.preReview, inEnding: true };
     this.d.wishes.push(w);
-    this.save();
+    if (!this.flush()) {
+      this.d.wishes = this.d.wishes.filter((x) => x !== w);
+      return no(SAVE_FAIL);
+    }
     return { ok: true, wish: this.pubWish(w), visible: !w.pending };
   }
   editWish(n: number, id: number, text: string, anon: boolean): R<{ wish: Wish; visible: boolean }> {
@@ -447,7 +511,10 @@ export class LevelStore {
     if (this.d.asks.filter((q) => q.no === n).length >= 5) return no('한 사람이 5개까지 질문할 수 있어요.');
     const q: AskRec = { id: this.id(), no: n, nickname: p.nickname, anon, text, at: Date.now(), likes: [], status: 'open', hidden: false };
     this.d.asks.push(q);
-    this.save();
+    if (!this.flush()) {
+      this.d.asks = this.d.asks.filter((x) => x !== q);
+      return no(SAVE_FAIL);
+    }
     return { ok: true, q: this.pubAsk(q) };
   }
   likeAsk(n: number, id: number): R<{ q: Question; on: boolean }> {
@@ -542,7 +609,10 @@ export class LevelStore {
     if (this.d.notes.filter((x) => x.no === n && x.work === work).length >= 3) return no('한 작품에 3개까지 남길 수 있어요. 다른 작품도 만나보세요!');
     const note: NoteRec = { id: this.id(), work, kind, no: n, nickname: p.nickname, anon, text, at: Date.now(), hearts: [], hidden: false, inEnding: kind !== 'ask', answer: null };
     this.d.notes.push(note);
-    this.save();
+    if (!this.flush()) {
+      this.d.notes = this.d.notes.filter((x) => x !== note);
+      return no(SAVE_FAIL);
+    }
     this.giveItem(n, 'postcard', '졸업전시 기념 엽서');
     this.giveItem(n, `poster${work}`, `《${w.title}》 디지털 포스터`);
     return { ok: true, note: this.pubNote(note) };
@@ -633,8 +703,12 @@ export class LevelStore {
     if (!p) return no('등록되지 않은 패스 번호예요. 먼저 참가자를 등록해주세요.');
     if (!this.d.vrGames.some((g) => g.id === game)) return no('VR 게임을 찾을 수 없어요.');
     const firstOfGame = !this.d.vrRecords.some((r) => r.no === n && r.game === game);
-    this.d.vrRecords.push({ id: this.id(), no: n, nickname: p.nickname, game, score, at: Date.now() });
-    this.save();
+    const rec: VrRecord = { id: this.id(), no: n, nickname: p.nickname, game, score, at: Date.now() };
+    this.d.vrRecords.push(rec);
+    if (!this.flush()) {
+      this.d.vrRecords = this.d.vrRecords.filter((r) => r !== rec);
+      return no(SAVE_FAIL);
+    }
     this.grant(n, 'vr', 'admin');
     if (firstOfGame) this.coins(n, COIN.vr, `${this.vrName(game)} 참여`);
     return { ok: true };
@@ -653,9 +727,15 @@ export class LevelStore {
       return !!p && !p.excluded && !p.blocked && !this.d.winners.some((w) => w.no === n);
     });
   }
-  lockPool(v: boolean) {
+  lockPool(v: boolean): R {
+    const was = this.d.drawPool;
     this.d.drawPool = v ? this.passes().filter((p) => this.eligible(p)).map((p) => p.no) : null;
-    this.flush();
+    if (!this.flush()) {
+      this.d.drawPool = was;
+      return no(SAVE_FAIL);
+    }
+    this.snapshot(v ? 'draw-lock' : 'draw-unlock');
+    return { ok: true };
   }
   leftOf(rank: 1 | 2 | 3) {
     return PRIZE_BY_RANK[rank].count - this.d.winners.filter((w) => w.rank === rank && !w.voided).length;
@@ -669,7 +749,11 @@ export class LevelStore {
     const p = this.pass(n)!;
     const w: WinnerRecord = { id: this.id(), rank, no: n, nickname: p.nickname, at: Date.now(), voided: null, claimed: false };
     this.d.winners.push(w);
-    this.flush();
+    if (!this.flush()) {
+      this.d.winners = this.d.winners.filter((x) => x !== w);
+      return no(SAVE_FAIL);
+    }
+    this.snapshot(`win${w.rank}`);
     return { ok: true, winner: { id: w.id, rank, no: n, nickname: w.nickname, at: w.at } };
   }
   winners(): Winner[] {

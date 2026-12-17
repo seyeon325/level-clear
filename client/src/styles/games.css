@@ -262,6 +262,7 @@
   margin-right: auto;
   flex: none;
 }
+.mafia > .mf-head, .mafia > .mf-seats, .mafia > .mf-act { flex-shrink: 0; }
 .mafia {
   transition: background 1.2s;
   background: #2b3444;
@@ -969,4 +970,30 @@
   padding: 18vh 0;
   text-align: center;
   color: var(--text-2);
+}
+
+/* 마피아 직업 */
+.seat em.solo { color: #e0b7dc; }
+.r-spy .role-in h2 { color: var(--red); }
+.s-solo .role-in h2 { color: #8a4f86; }
+.mf-memo { padding: 8px 12px; background: rgba(18, 22, 30, 0.6); font-size: 14px; }
+.mf-memo small { font: 12px var(--pixel); color: var(--light-l); }
+.mf-memo p { margin: 3px 0 0; word-break: keep-all; }
+.mf-cast { font: 12px/18px var(--pixel); color: var(--snow-d); text-align: center; word-break: keep-all; }
+.g-name small { display: block; white-space: nowrap; }
+.seat em.me { color: var(--light-l); }
+.mf-cast { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 10px; }
+.mf-cast span { white-space: nowrap; color: var(--snow); }
+.mf-cast .c-mafia { color: var(--red-l); }
+.mf-cast .c-solo { color: #e0b7dc; }
+.mf-camp { position: relative; flex: 0 1 120px; min-height: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; margin-top: auto; background: radial-gradient(ellipse at 50% 70%, rgba(255, 178, 96, 0.34), transparent 62%); animation: mfglow 0.9s steps(4) infinite alternate; }
+.mf-camp canvas { width: auto; height: 39px; image-rendering: pixelated; }
+.mf-flame { position: absolute; bottom: 22px; z-index: 1; image-rendering: pixelated; background-repeat: no-repeat; animation: mfflame 0.6s steps(4) infinite; }
+@keyframes mfflame { to { background-position-x: var(--w); } }
+@keyframes mfglow { from { opacity: 0.86; } }
+@media (max-height: 640px) { .mf-camp { display: none; } }
+.g-head .g-name { flex: 1; min-width: 0; overflow: hidden; }
+@media (max-width: 520px) {
+  .g-head .g-name { display: block; line-height: 1.25; }
+  .g-head .g-name small { margin: 0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 }

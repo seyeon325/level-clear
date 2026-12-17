@@ -34,6 +34,9 @@ export class Hud {
   } }, '바로 놀기');
   private roomChip = h('button', { type: 'button', class: 'room-chip hidden', onclick: () => openLobby(this.app) });
   private passChip = h('button', { type: 'button', class: 'pass-chip', 'aria-label': '내 플레이어 패스', onclick: () => openPass(this.app) });
+  /** 다음에 하면 좋은 것 한 줄 */
+  private hint = h('button', { type: 'button', class: 'hud-hint hidden', onclick: () => openPass(this.app) });
+  private hintT = 0;
   private bagBtn: HTMLButtonElement;
   private st: InteractState | null = null;
   private key = '';
@@ -50,7 +53,7 @@ export class Hud {
       if (this.input) this.input.enabled = !open;
       this.el.classList.toggle('chatting', open);
     });
-    this.mid.append(this.roomChip, this.quickBtn);
+    this.mid.append(this.roomChip, this.quickBtn, this.hint);
     this.el = h(
       'div',
       { class: 'hud' },
@@ -75,6 +78,7 @@ export class Hud {
     app.root.append(this.el);
     this.unsubs.push(
       store.on('pass', () => this.drawPass()),
+      store.on('got', (g) => g.points && this.gain(g.points)),
       store.on('room', () => this.drawRoom()),
       store.on('rooms', (l) => (this.drawRoom(), this.recruit(l))),
       store.on('notice', (t) => this.notice(t)),
@@ -118,10 +122,26 @@ export class Hud {
     const p = this.app.store.pass;
     if (!p) return;
     this.passChip.classList.toggle('done', p.eligible);
-    fill(this.passChip, h('b', {}, passNo(p.no)), h('span', { class: 'pips', 'aria-label': `${p.points}포인트` }, ...Array.from({ length: NEED_POINTS }, (_, i) => h('i', { class: p.points > i ? 'on' : '' }))), h('span', { class: 'coin' }, String(p.coins)));
+    fill(this.passChip, h('b', {}, passNo(p.no)), h('span', { class: 'pips', 'aria-label': `${p.points}포인트` }, ...Array.from({ length: NEED_POINTS }, (_, i) => h('i', { class: p.points > i ? 'on' : '' }))), h('span', { class: 'pass-p' }, `${p.points}/${NEED_POINTS}P`), h('span', { class: `pass-s ${p.social ? 'on' : ''}` }, p.eligible ? '추첨 OK' : p.social ? '교류 OK' : '교류'), h('span', { class: 'coin' }, String(p.coins)));
+    const text = p.won ? '' : p.eligible ? '경품 추첨 자격 완료! 이제 자유롭게 즐기세요.' : !p.social && p.points > 0 ? '소원 트리 또는 작품 방명록에 메시지를 남겨보세요.' : '게임 한 판을 더 플레이해 보세요.';
+    if (text !== this.hint.textContent) {
+      this.hint.textContent = text;
+      this.hint.classList.toggle('hidden', !text);
+      clearTimeout(this.hintT);
+      // 자격을 얻은 뒤에는 잠깐만 보여주고 더 권하지 않음
+      if (p.eligible) this.hintT = window.setTimeout(() => this.hint.classList.add('hidden'), 9000);
+    }
     const n = Object.values(p.inv).reduce((a, b) => a + (b ?? 0), 0);
     if (n) this.bagBtn.dataset.n = String(n);
     else delete this.bagBtn.dataset.n;
+  }
+
+  /** 포인트를 얻는 순간 패스가 반짝 */
+  private gain(n: number) {
+    const el = h('span', { class: 'gain-pop', 'aria-hidden': 'true' }, `+${n}P`, ...Array.from({ length: 8 }, (_, i) => h('i', { style: `--a:${i * 45}deg` })));
+    this.passChip.append(el);
+    this.passChip.classList.add('gain');
+    setTimeout(() => (el.remove(), this.passChip.classList.remove('gain')), 1500);
   }
 
   private drawRoom() {

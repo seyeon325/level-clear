@@ -43,6 +43,7 @@ export class HideArena extends ArenaView {
     if (v.me.role === 'watch' && !this.watch) {
       this.watch = true;
     }
+    if (was && was.left > 1 && v.left === 1 && v.phase === 'seeking') this.app.toast(v.me.role === 'hider' ? '당신이 마지막 생존자예요! 조금만 더 버텨요.' : '이제 한 명 남았어요!', v.me.role === 'hider' ? 'gain' : '', 3200);
     fill(
       this.stat,
       h('b', {}, v.me.role === 'seeker' ? '술래' : v.me.role === 'hider' ? (v.me.spot !== null ? '숨는 중' : '숨는 사람') : v.me.found ? '잡혔어요 · 관전 중' : '관전 중'),
@@ -357,9 +358,29 @@ export class TerritoryArena extends ArenaView {
       this.set(c, t);
       if (d.c.length < 30) this.burst((c % TERRI.cols) * 16 + 8, Math.floor(c / TERRI.cols) * 16 + 8, [TEAM_COLORS[t].light], 2, 20);
     }
+    if (d.pct) this.lead(d.pct);
     if (d.pct) this.pct(d.pct);
   }
+  /** 1위가 바뀌면 알려줌 (너무 잦지 않게) */
+  private top1 = -1;
+  private leadAt = 0;
+  private lead(p: number[]) {
+    const best = Math.max(...p);
+    const i = p.indexOf(best);
+    if (i === this.top1 || p.filter((x) => best - x < 1).length > 1) return;
+    const first = this.top1 < 0;
+    this.top1 = i;
+    const now = performance.now();
+    if (first || this.v.phase !== 'play' || now - this.leadAt < 5000) return;
+    this.leadAt = now;
+    this.app.toast(`${TEAM_COLORS[i].name} 팀이 앞서 나가요!`, i === this.v.me.team ? 'gain' : '', 1800);
+  }
   protected override tick() {
+    if (this.v.phase === 'play') {
+      const n = countdown(this.app, this.v.endsAt);
+      if (n !== this.lastN && n && n <= 10) sfx('count');
+      this.lastN = n;
+    }
     if (this.v.phase !== 'count') return;
     const n = countdown(this.app, this.v.endsAt);
     if (n !== this.lastN && n) sfx('count');
@@ -386,6 +407,7 @@ export class TerritoryArena extends ArenaView {
   }
   protected override top(g: G, _x: unknown, _y: unknown, k: number) {
     if (this.v.phase === 'count') drawCount(g, this.app, this.v.endsAt, k, this.canvas.width, this.canvas.height);
+    else if (this.v.phase === 'play' && countdown(this.app, this.v.endsAt) <= 10) drawCount(g, this.app, this.v.endsAt, k * 0.6, this.canvas.width, this.canvas.height * 0.62);
   }
 }
 
@@ -487,8 +509,13 @@ export class DodgeArena extends ArenaView {
   protected ground(g: G) {
     this.base(g, this.img);
   }
-  protected override actor(g: G, _id: number, flag: number, look: number, x: number, y: number, dir: number, moving: boolean, t: number) {
+  protected override actor(g: G, id: number, flag: number, look: number, x: number, y: number, dir: number, moving: boolean, t: number) {
     const c = TEAM_COLORS[flag & 1];
+    if (this.balls.some((b) => b.held === id)) {
+      // 공을 든 사람은 발밑에 금색 테두리
+      g.fillStyle = '#f2d08e';
+      g.fillRect(snap(x) - 9, snap(y) - 4, 18, 8);
+    }
     g.fillStyle = c.light;
     g.fillRect(snap(x) - 7, snap(y) - 2, 14, 4);
     drawChar(g, look, x, y, dir, moving, t, flag & 2 ? 0.6 : 1);

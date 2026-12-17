@@ -1666,3 +1666,29 @@ details summary {
 .chatting .joy-zone {
   visibility: hidden;
 }
+
+/* 첫 안내 · 패스 힌트 · 포인트 반짝임 */
+.first-tip ol { margin: 4px 0 14px; padding: 0; list-style: none; counter-reset: tip; }
+.first-tip ol li { position: relative; padding: 7px 0 7px 32px; counter-increment: tip; line-height: 1.5; }
+.first-tip ol li::before { content: counter(tip); position: absolute; left: 0; top: 8px; width: 21px; height: 21px; font: 12px/21px var(--pixel-b); text-align: center; color: #2a1f12; background: var(--light); }
+.first-tip .btn + .btn { margin-top: 8px; }
+.tip-x { display: block; min-height: 32px; margin: -10px -6px 0 auto; padding: 4px 6px; font-size: 13px; color: var(--snow-d); }
+.hud-hint { padding: 3px 9px; font: 12px/18px var(--pixel); color: var(--snow); background: rgba(22, 28, 39, 0.82); text-align: center; word-break: keep-all; }
+.pass-chip { position: relative; }
+.pass-p { white-space: nowrap; }
+.pass-s { color: #7c8899; white-space: nowrap; }
+.pass-s.on { color: #93c79f; }
+.pass-chip.gain { animation: passgain 1.2s; }
+@keyframes passgain { 20%, 60% { background: #4a3a1e; } }
+.gain-pop { position: absolute; left: 60%; top: 100%; font: 16px var(--pixel-b); color: var(--light-l); text-shadow: 1px 1px 0 #12161e, -1px 0 0 #12161e; pointer-events: none; animation: gainpop 1.4s ease-out forwards; }
+.gain-pop i { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; background: var(--light); transform: rotate(var(--a)) translateX(0); animation: gainbit 0.9s ease-out forwards; }
+.gain-pop i:nth-child(3n) { background: var(--red-l); }
+.gain-pop i:nth-child(3n + 1) { background: #a9d8ff; }
+@keyframes gainpop { 0% { transform: translateY(10px); opacity: 0; } 20%, 70% { opacity: 1; } 100% { transform: translateY(-6px); opacity: 0; } }
+@keyframes gainbit { to { transform: rotate(var(--a)) translateX(34px); opacity: 0; } }
+.login-note { margin: 0; font-size: 13px; color: var(--text-2); word-break: keep-all; }
+.game-group h3.sub small { margin-left: 8px; font: 13px var(--body, inherit); color: var(--snow-d); }
+.state-box.practice b { color: var(--light-l); }
+@media (max-width: 400px) { .pass-chip .pips { display: none; } }
+@media (prefers-reduced-motion: reduce) { .gain-pop i, .pass-chip.gain { animation: none; } }
+.app:has(.sheet-backdrop.open) .toasts, #app:has(.sheet-backdrop.open) .toasts { top: calc(16px + var(--safe-t)); bottom: auto; }

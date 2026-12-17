@@ -1,5 +1,5 @@
 /** 게임 방: 목록 · 만들기 · 대기실 */
-import { GAME_BY_ID, GAMES, PLAY_MODES, type GameId, type RoomSummary, type RoomView } from '../../../shared/level';
+import { GAME_BY_ID, GAME_GROUPS, PLAY_MODES, type GameId, type RoomSummary, type RoomView } from '../../../shared/level';
 import { gradeLabel } from '../../../shared/foods';
 import { App, whileOpen } from './App';
 import { CharacterPreview } from './CharacterPreview';
@@ -9,6 +9,10 @@ const count = (g: { min: number; max: number }) => (g.min === g.max ? `${g.max}�
 
 /** 혼자서 바로: 비공개 방을 만들고 봇을 채워 시작 */
 const practice = (app: App, game: GameId, opts = {}) => app.lv({ op: 'practice', game, opts });
+
+/** 묶음 순서대로 */
+const ORDERED = GAME_GROUPS.flatMap((g) => g.games.map((id) => GAME_BY_ID[id]));
+const canJoin = (r: RoomSummary) => !r.locked && r.count < r.max && (r.phase === 'lobby' || GAME_BY_ID[r.game].healing);
 
 export function openRooms(app: App, only?: GameId | 'board') {
   const { store } = app;
@@ -25,18 +29,47 @@ export function openRooms(app: App, only?: GameId | 'board') {
     fill(
       body,
       closed ? h('div', { class: 'state-box' }, '지금은 공식 행사 시간이라 새 게임을 시작할 수 없어요.') : null,
-      l.length
-        ? h('ul', { class: 'lines room-list' }, ...l.map((r) => row(r)))
-        : h('p', { class: 'empty' }, '열린 방이 없어요. 첫 방을 만들어 보세요.'),
+      filter === 'all' && l.some((r) => r.phase === 'lobby') ? h('h3', { class: 'sub' }, '지금 사람을 기다리는 방') : null,
+      ...(filter === 'all'
+        ? [ul(l.filter((r) => r.phase === 'lobby')), ...groups(closed), l.some((r) => r.phase !== 'lobby') ? h('h3', { class: 'sub' }, '게임 중인 방') : null, ul(l.filter((r) => r.phase !== 'lobby'))]
+        : [l.length ? ul(l) : h('p', { class: 'empty' }, '열린 방이 없어요. 첫 방을 만들어 보세요.')]),
       h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { type: 'button', class: 'btn main grow', disabled: closed, onclick: () => openCreate(app, only === 'board' ? 'liar' : filter !== 'all' && filter !== 'board' ? filter : undefined) }, '방 만들기')),
       store.ev.bots && !closed && filter !== 'all' && filter !== 'board'
         ? h('div', { class: 'row' }, btn('혼자 연습하기 (봇과 바로 시작)', async () => void ((await practice(app, filter as GameId)) && s.close()), 'wide'))
         : null,
     );
   };
+  const ul = (l: RoomSummary[]) => (l.length ? h('ul', { class: 'lines room-list' }, ...l.map((r) => row(r))) : null);
+  /** 전체 탭: 게임 종류별로 지금 상태와 바로 들어가기 */
+  const groups = (closed: boolean) =>
+    GAME_GROUPS.map((gr) =>
+      h(
+        'section',
+        { class: 'game-group' },
+        h('h3', { class: 'sub' }, gr.name, h('small', {}, gr.desc)),
+        h(
+          'ul',
+          { class: 'lines room-list' },
+          ...gr.games.map((id) => {
+            const d = GAME_BY_ID[id];
+            const rs = store.rooms.filter((r) => r.game === id);
+            const n = rs.reduce((a, r) => a + r.count, 0);
+            const open = rs.filter(canJoin).sort((a, b) => b.count - a.count)[0];
+            const off = closed || store.ev.closedGames.includes(id);
+            return h(
+              'li',
+              {},
+              h('div', { class: 'grow' }, h('strong', {}, d.name), h('small', {}, `${count(d)} · ${d.time}${n ? ` · 지금 ${n}명` : ''}`)),
+              open ? h('span', { class: 'tag wait' }, '입장 가능') : null,
+              open ? btn('입장', () => void join(open), 'sm main') : h('button', { type: 'button', class: 'btn sm', disabled: off, onclick: () => openCreate(app, id) }, off ? '마감' : '새로 열기'),
+            );
+          }),
+        ),
+      ),
+    );
   const row = (r: RoomSummary) => {
     const d = GAME_BY_ID[r.game];
-    const joinable = !r.locked && r.count < r.max && (r.phase === 'lobby' || d.healing);
+    const joinable = canJoin(r);
     return h(
       'li',
       {},
@@ -59,19 +92,19 @@ export function openRooms(app: App, only?: GameId | 'board') {
   };
   if (!only) {
     const tabs = h('div', { class: 'tabs' });
-    const dt = () => fill(tabs, ...[{ id: 'all' as const, name: '전체' }, ...GAMES].map((x) => h('button', { type: 'button', class: filter === x.id ? 'on' : '', onclick: () => ((filter = x.id), dt(), draw()) }, x.name)));
+    const dt = () => fill(tabs, ...[{ id: 'all' as const, name: '전체' }, ...ORDERED].map((x) => h('button', { type: 'button', class: filter === x.id ? 'on' : '', onclick: () => ((filter = x.id), dt(), draw()) }, x.name)));
     dt();
     s.body.append(tabs);
   }
   if (g) s.body.append(h('ul', { class: 'how' }, ...g.how.map((x) => h('li', {}, x))));
   s.body.append(head, body);
   draw();
-  whileOpen(s, [store.on('rooms', draw), store.on('event', (a, b) => (a.mode !== b.mode || a.roomsLocked !== b.roomsLocked) && draw())]);
+  whileOpen(s, [store.on('rooms', draw), store.on('event', (a, b) => (a.mode !== b.mode || a.roomsLocked !== b.roomsLocked || a.closedGames.length !== b.closedGames.length) && draw())]);
 }
 
 export function openCreate(app: App, preset?: GameId) {
   const s = app.sheet('방 만들기');
-  let game: GameId = preset ?? 'mafia';
+  let game: GameId = preset ?? 'territory';
   let max = GAME_BY_ID[game].max;
   const title = h('input', { class: 'field', maxlength: 20, placeholder: `${app.store.pass?.nickname ?? ''}의 방`, 'aria-label': '방 제목' });
   const priv = h('input', { type: 'checkbox' });
@@ -80,7 +113,7 @@ export function openCreate(app: App, preset?: GameId) {
   let dig: 'search' | 'sort' = 'search';
   const draw = () => {
     const d = GAME_BY_ID[game];
-    fill(pick, ...GAMES.map((g) => h('button', { type: 'button', class: g.id === game ? 'on' : '', onclick: () => ((game = g.id), (max = g.max), draw()) }, h('b', {}, g.name), h('span', {}, `${count(g)} · ${g.time}`))));
+    fill(pick, ...ORDERED.map((g) => h('button', { type: 'button', class: g.id === game ? 'on' : '', onclick: () => ((game = g.id), (max = g.max), draw()) }, h('b', {}, g.name), h('span', {}, `${count(g)} · ${g.time}`))));
     fill(
       opt,
       h('p', { class: 'dim' }, d.desc),
@@ -126,13 +159,17 @@ export function openLobby(app: App) {
       h('div', { class: 'row between' }, h('span', { class: 'px' }, `${ps.length} / ${r.max}명`), h('span', { class: 'px dim' }, d.min > 1 ? `${d.min}명부터 시작` : '혼자서도 시작 가능')),
       h('div', { class: 'member-grid' }, ...r.members.map((m) => member(r, m, host))),
       hostOpts(r, host),
-      r.autoAt !== undefined ? h('p', { class: 'auto-start', role: 'status' }, autoText(r)) : null,
+      r.autoAt !== undefined ? h('p', { class: 'auto-start', role: 'status' }, autoText(r)) : host ? null : h('p', { class: 'auto-start' }, '방장이 시작 버튼을 누르면 게임이 열려요.'),
       botRow(r, host),
       h('details', {}, h('summary', { class: 'sub' }, '게임 방법'), h('ul', { class: 'how' }, ...d.how.map((x) => h('li', {}, x)))),
       h(
         'div',
         { class: 'row' },
-        btn('방 나가기', async () => ((await app.lv({ op: 'leave' })), s.close()), ''),
+        btn('나가기', async () => ((await app.lv({ op: 'leave' })), s.close()), ''),
+        btn('다른 게임', async () => {
+          await app.lv({ op: 'leave' });
+          openRooms(app);
+        }, ''),
         host
           ? h('button', { type: 'button', class: 'btn main grow', disabled: short, onclick: () => void app.lv({ op: 'start' }) }, short ? `${d.min - ps.length}명 더 필요해요` : waiting.length ? `시작 (준비 안 됨 ${waiting.length}명)` : '게임 시작')
           : me && !me.spectator
@@ -168,7 +205,7 @@ export function openLobby(app: App) {
       host
         ? h('div', { class: 'row between' }, h('span', {}, '연습 봇'), h('div', { class: 'row' }, btn('−', () => void app.lv({ op: 'bots', n: n - 1 }), 'sm'), h('b', { class: 'px' }, `${n}명`), btn('+', () => void app.lv({ op: 'bots', n: n + 1 }), 'sm')))
         : null,
-      n ? h('p', { class: 'dim' }, '봇이 낀 판은 연습이라 포인트와 코인은 없어요. 사람이 들어오면 봇이 자리를 비켜요.') : null,
+      n ? h('div', { class: 'state-box practice' }, h('b', {}, '연습 모드 · 포인트 획득 없음'), h('br'), '봇을 모두 빼거나 사람이 자리를 채우면 포인트를 받을 수 있어요.') : null,
     );
   };
   const hostOpts = (r: RoomView, host: boolean) => {

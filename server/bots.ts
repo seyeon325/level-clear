@@ -308,14 +308,15 @@ function mafia(v: MafiaView, id: number, m: BotMem, now: number, act: ActFn, say
   const others = v.seats.filter((s) => s.alive && s.id !== id && !v.mates.includes(s.id));
   const known = v.checks.filter((c) => c.mafia && others.some((o) => o.id === c.id)).map((c) => c.id);
   if (v.phase === 'night') {
-    if (!v.me.canAct || v.me.acted !== null || !others.length) return;
-    const fresh = others.filter((o) => !v.checks.some((c) => c.id === o.id));
-    act({ t: 'pick', id: v.me.role === 'doctor' && R() < 0.3 ? id : rnd(v.me.role === 'police' && fresh.length ? fresh : others).id }, 3000, 1000);
+    if (!v.me.canAct || v.me.acted !== null || !v.me.targets.length) return;
+    if (v.me.canSkip && R() < 0.5) return act({ t: 'skip' }, 99_000, 0);
+    const fresh = v.me.targets.filter((t) => !v.checks.some((c) => c.id === t));
+    act({ t: 'pick', id: v.me.role === 'doctor' && R() < 0.3 ? id : rnd(fresh.length ? fresh : v.me.targets) }, 3000, 1000);
   } else if (v.phase === 'day') {
     const dt = now - m.seenAt;
     if (!m.said && R() < 0.5) {
       const who = known.length ? v.seats.find((s) => s.id === known[0]) : null;
-      say(who ? `제가 경찰인데 ${who.nickname} 님이 마피아예요!` : rnd(MAFIA_TALK));
+      say(who ? `제가 경찰인데 ${who.nickname} 님이 마피아예요!` : v.me.role === 'jester' ? rnd(['사실 제가 마피아일 수도 있어요', '저 투표하셔도 돼요', '어젯밤에 제가 좀 바빴어요']) : rnd(MAFIA_TALK));
       m.said = 'y';
       m.nextAct = now + 6000 + R() * 6000;
     } else if (dt > 24_000) act({ t: 'skip' }, 99_000, 0);

@@ -1,5 +1,5 @@
 /** 모닥불 마피아 — 원형으로 둘러앉아 진행하는 전통 마피아. 직업·조사 결과는 본인에게만 보냅니다 */
-import { MAFIA_ROLE_NAME, type GameAct, type GameChat, type MafiaPhase, type MafiaRole, type MafiaView } from '../../shared/level';
+import { MAFIA_ROLE_NAME, mafiaRoles, MAFIA_SIDE, type GameAct, type GameChat, type MafiaPhase, type MafiaRole, type MafiaView } from '../../shared/level';
 import type { ActResult } from '../../shared/protocol';
 import { Engine, fail, OK, shuffle, type GP, type Host } from './base';
 
@@ -15,6 +15,17 @@ interface Seat extends GP {
   alive: boolean;
   gone: boolean;
   acts: number;
+  /** 정체가 모두에게 공개됨 */
+  open: boolean;
+  /** 한 번뿐인 능력을 씀 (군인 방탄 · 기자 특종) */
+  used: boolean;
+  /** 스파이가 마피아와 접선함 */
+  met: boolean;
+  /** 광대가 처형당해 이김 */
+  jestWin: boolean;
+  memo: string[];
+  /** 내가 알아낸 다른 사람의 직업 */
+  known: Map<number, MafiaRole>;
 }
 
 export class MafiaGame extends Engine {
@@ -27,6 +38,8 @@ export class MafiaGame extends Engine {
   private votes = new Map<number, number>();
   private yes = new Map<number, boolean>();
   private skips = new Set<number>();
+  /** 오늘 밤 능력을 쓰지 않기로 한 사람 */
+  private rest = new Set<number>();
   private checks = new Map<number, { id: number; mafia: boolean }[]>();
   private candidates: number[] = [];
   private accused: number | null = null;
@@ -36,11 +49,8 @@ export class MafiaGame extends Engine {
 
   constructor(host: Host, list: GP[]) {
     super(host, list);
-    const n = list.length;
-    const m = n >= 11 ? 3 : n >= 8 ? 2 : 1;
-    const roles: MafiaRole[] = [...Array<MafiaRole>(m).fill('mafia'), 'police', 'doctor', ...Array<MafiaRole>(n - m - 2).fill('citizen')];
-    const r = shuffle(roles);
-    this.seats = shuffle(list).map((p, i) => ({ ...p, role: r[i], alive: true, gone: false, acts: 0 }));
+    const r = shuffle(mafiaRoles(list.length));
+    this.seats = shuffle(list).map((p, i) => ({ ...p, role: r[i], alive: true, gone: false, acts: 0, open: false, used: false, met: false, jestWin: false, memo: [], known: new Map() }));
   }
 
   override start() {
@@ -52,6 +62,33 @@ export class MafiaGame extends Engine {
   }
   private alive() {
     return this.seats.filter((s) => s.alive);
+  }
+  /** 서로 정체를 아는 마피아 편 */
+  private gang(s: Seat) {
+    return s.role === 'mafia' || (s.role === 'spy' && s.met);
+  }
+  /** 오늘 밤 고를 수 있는 사람 */
+  private targets(s: Seat): number[] {
+    if (this.phase !== 'night' || !s.alive) return [];
+    const others = this.alive().filter((x) => x !== s);
+    switch (s.role) {
+      case 'mafia':
+        return others.filter((x) => !this.gang(x)).map((x) => x.id);
+      case 'spy':
+        return others.filter((x) => !s.known.has(x.id)).map((x) => x.id);
+      case 'police':
+        return others.map((x) => x.id);
+      case 'detective':
+        return others.map((x) => x.id);
+      case 'doctor':
+        return this.alive().map((x) => x.id);
+      case 'reporter':
+        return this.day >= 2 && !s.used ? others.filter((x) => !x.open).map((x) => x.id) : [];
+      case 'medium':
+        return this.seats.filter((x) => !x.alive && !x.gone && !x.open && !s.known.has(x.id)).map((x) => x.id);
+      default:
+        return [];
+    }
   }
   private say(text: string) {
     this.news = text;
@@ -73,7 +110,7 @@ export class MafiaGame extends Engine {
   private allDone() {
     const here = this.alive().filter((s) => !this.away.has(s.id));
     if (!here.length) return false;
-    if (this.phase === 'night') return here.every((s) => s.role === 'citizen' || this.picks.has(s.id));
+    if (this.phase === 'night') return here.every((s) => this.picks.has(s.id) || this.rest.has(s.id) || !this.targets(s).length);
     if (this.phase === 'vote' || this.phase === 'revote') return here.every((s) => this.votes.has(s.id));
     if (this.phase === 'final') return here.every((s) => s.id === this.accused || this.yes.has(s.id));
     if (this.phase === 'day') return this.skips.size >= this.skipNeed();
@@ -118,6 +155,7 @@ export class MafiaGame extends Engine {
   private night() {
     this.day++;
     this.picks.clear();
+    this.rest.clear();
     this.tally = null;
     this.accused = null;
     this.say('밤이 되었어요. 능력이 있는 사람은 대상을 고르세요.');
@@ -138,12 +176,46 @@ export class MafiaGame extends Engine {
       const ts = t !== undefined ? this.seat(t) : undefined;
       if (ts) this.checks.set(p.id, [...(this.checks.get(p.id) ?? []), { id: ts.id, mafia: ts.role === 'mafia' }]);
     }
+    const name = (id: number) => this.seat(id)!.nickname;
+    for (const s of this.alive()) {
+      const t = this.picks.get(s.id);
+      const ts = t !== undefined ? this.seat(t) : undefined;
+      if (!ts) continue;
+      if (s.role === 'detective') {
+        const went = this.picks.get(ts.id);
+        s.memo.push(`${this.day}일째 밤 · ${josa(ts.nickname, '은', '는')} ${went === undefined ? '아무 데도 가지 않았어요.' : went === ts.id ? '자기 집에 있었어요.' : `${name(went)} 님을 찾아갔어요.`}`);
+      }
+      if (s.role === 'medium') {
+        s.known.set(ts.id, ts.role);
+        s.memo.push(`${this.day}일째 밤 · ${ts.nickname} 님의 직업은 ${MAFIA_ROLE_NAME[ts.role]}.`);
+      }
+      if (s.role === 'spy') {
+        s.known.set(ts.id, ts.role);
+        if (ts.role === 'mafia' && !s.met) {
+          s.met = true;
+          s.memo.push(`${this.day}일째 밤 · 마피아와 접선했어요! 이제 밤에 함께 이야기할 수 있어요.`);
+          for (const m of this.seats) if (m.role === 'mafia') m.memo.push(`${this.day}일째 밤 · 스파이 ${josa(s.nickname, '이', '가')} 합류했어요.`);
+        } else s.memo.push(`${this.day}일째 밤 · ${ts.nickname} 님의 직업은 ${MAFIA_ROLE_NAME[ts.role]}.`);
+      }
+    }
+    const victim = target === null ? null : this.seat(target)!;
     if (target === null) this.say('아침이 밝았어요. 지난밤에는 아무 일도 없었어요.');
     else if (saved === target) this.say('아침이 밝았어요. 마피아의 습격이 있었지만, 의사가 지켜냈어요!');
-    else {
-      const t = this.seat(target)!;
-      t.alive = false;
-      this.say(`아침이 밝았어요. 지난밤 ${josa(t.nickname, '이', '가')} 마피아에게 당했어요.`);
+    else if (victim!.role === 'soldier' && !victim!.used) {
+      victim!.used = victim!.open = true;
+      this.say(`아침이 밝았어요. 군인 ${josa(victim!.nickname, '이', '가')} 마피아의 습격을 버텨냈어요!`);
+    } else {
+      victim!.alive = false;
+      this.say(`아침이 밝았어요. 지난밤 ${josa(victim!.nickname, '이', '가')} 마피아에게 당했어요.`);
+    }
+    // 기자가 살아남았으면 특종 보도
+    for (const s of this.alive()) {
+      const t = s.role === 'reporter' && !s.used ? this.picks.get(s.id) : undefined;
+      if (t === undefined) continue;
+      const ts = this.seat(t)!;
+      s.used = true;
+      ts.open = true;
+      this.say(`${this.news} 그리고 특종! ${ts.nickname} 님의 직업은 ${MAFIA_ROLE_NAME[ts.role]}!`);
     }
     this.go('dawn');
   }
@@ -180,9 +252,16 @@ export class MafiaGame extends Engine {
     const a = this.seat(this.accused!)!;
     const y = [...this.yes.values()].filter(Boolean).length;
     const n = this.yes.size - y;
-    if (a.alive && y > n) {
+    if (a.alive && y > n && a.role === 'politician') {
+      a.open = true;
+      this.say(`찬성 ${y} : 반대 ${n} — 하지만 ${josa(a.nickname, '은', '는')} 정치인! 투표로는 처형할 수 없어요.`);
+    } else if (a.alive && y > n) {
       a.alive = false;
-      this.say(`찬성 ${y} : 반대 ${n} — ${josa(a.nickname, '은', '는')} 처형되었어요. 정체는… ${MAFIA_ROLE_NAME[a.role]}!`);
+      a.open = true;
+      if (a.role === 'jester') {
+        a.jestWin = true;
+        this.say(`찬성 ${y} : 반대 ${n} — 처형된 ${josa(a.nickname, '은', '는')} 광대! 속았죠? 광대가 승리하고, 게임은 계속돼요.`);
+      } else this.say(`찬성 ${y} : 반대 ${n} — ${josa(a.nickname, '은', '는')} 처형되었어요. 정체는… ${MAFIA_ROLE_NAME[a.role]}!`);
     } else this.say(`찬성 ${y} : 반대 ${n} — ${josa(a.nickname, '은', '는')} 살아남았어요.`);
     this.go('verdict');
   }
@@ -190,17 +269,18 @@ export class MafiaGame extends Engine {
   private checkWin(): boolean {
     const al = this.alive();
     const m = al.filter((s) => s.role === 'mafia').length;
-    if (m > 0 && m < al.length - m) return false;
+    const evil = al.filter((s) => MAFIA_SIDE(s.role) === 'mafia').length;
+    if (m > 0 && evil < al.length - evil) return false;
     this.winner = m === 0 ? 'citizen' : 'mafia';
     this.phase = 'end';
     this.over = true;
     this.news = this.winner === 'citizen' ? '시민 승리! 마피아를 모두 찾아냈어요.' : '마피아 승리! 마을을 장악했어요.';
     this.host.views();
-    const win = (s: Seat) => (s.role === 'mafia') === (this.winner === 'mafia');
+    const win = (s: Seat) => (s.role === 'jester' ? s.jestWin : MAFIA_SIDE(s.role) === this.winner);
     this.host.finish({
       result: {
         title: this.winner === 'citizen' ? '시민 팀 승리' : '마피아 팀 승리',
-        sub: `${this.day}일 만에 끝났어요`,
+        sub: `${this.day}일 만에 끝났어요${this.seats.some((s) => s.jestWin) ? ' · 광대도 승리!' : ''}`,
         lines: this.seats.map((s) => ({ id: s.id, name: s.nickname, text: `${MAFIA_ROLE_NAME[s.role]}${s.alive ? ' · 생존' : ''}`, win: win(s) })),
       },
       done: this.seats.filter((s) => !s.gone && s.acts > 0).map((s) => s.id),
@@ -215,12 +295,12 @@ export class MafiaGame extends Engine {
     if (!s.alive) return fail('탈락한 뒤에는 행동할 수 없어요.');
     const target = 'id' in a ? this.seat(a.id) : undefined;
     if (a.t === 'pick') {
-      if (this.phase !== 'night' || s.role === 'citizen') return fail('지금은 능력을 쓸 수 없어요.');
-      if (!target?.alive) return fail('살아 있는 사람을 골라주세요.');
-      if (s.role === 'mafia' && target.role === 'mafia') return fail('동료 마피아는 고를 수 없어요.');
-      if (s.role === 'police' && target.id === id) return fail('자기 자신은 조사할 수 없어요.');
+      const can = this.targets(s);
+      if (!can.length) return fail('지금은 능력을 쓸 수 없어요.');
+      if (!target || !can.includes(target.id)) return fail('고를 수 없는 사람이에요.');
       if (s.role === 'police' && this.picks.has(id)) return fail('조사는 하룻밤에 한 번이에요.');
       this.picks.set(id, target.id);
+      this.rest.delete(id);
       s.acts++;
       this.host.views();
       return OK;
@@ -241,6 +321,12 @@ export class MafiaGame extends Engine {
       this.host.views();
       return OK;
     }
+    if (a.t === 'skip' && this.phase === 'night') {
+      if (s.role !== 'reporter' || !this.targets(s).length || this.picks.has(id)) return fail('지금은 넘길 수 없어요.');
+      this.rest.add(id);
+      this.host.views();
+      return OK;
+    }
     if (a.t === 'skip') {
       if (this.phase !== 'day' && !(this.phase === 'defense' && id === this.accused)) return fail('지금은 넘길 수 없어요.');
       this.skips.add(id);
@@ -257,7 +343,7 @@ export class MafiaGame extends Engine {
     if (!s.alive) return { ch: 'dead', to: this.seats.filter((x) => !x.alive).map((x) => x.id) };
     s.acts++;
     if (this.phase === 'night') {
-      if (s.role === 'mafia') return { ch: 'mafia', to: this.seats.filter((x) => x.role === 'mafia').map((x) => x.id) };
+      if (this.gang(s)) return { ch: 'mafia', to: this.seats.filter((x) => this.gang(x)).map((x) => x.id) };
       return { ch: 'room', block: '밤에는 조용히 해주세요.' };
     }
     if (this.phase === 'defense' && id !== this.accused) return { ch: 'room', block: '최후의 변론 중이에요.' };
@@ -283,8 +369,8 @@ export class MafiaGame extends Engine {
   view(viewer: number | null): MafiaView {
     const me = viewer !== null ? this.seat(viewer) : undefined;
     const end = this.phase === 'end';
-    const mafia = me?.role === 'mafia';
-    const executed = this.phase === 'verdict' && this.accused !== null ? this.accused : null;
+    const gang = !!me && this.gang(me);
+    const can = me ? this.targets(me) : [];
     return {
       g: 'mafia',
       phase: this.phase,
@@ -292,19 +378,21 @@ export class MafiaGame extends Engine {
       endsAt: this.endsAt,
       seats: this.seats.map((s) => ({
         id: s.id, nickname: s.nickname, look: s.look, alive: s.alive, away: this.away.has(s.id),
-        role: end || s.id === viewer || (mafia && s.role === 'mafia') || s.gone || (executed === s.id && !s.alive) ? s.role : null,
+        role: end || s.id === viewer || s.open || (gang && this.gang(s)) || s.gone || me?.known.has(s.id) ? s.role : null,
         voted: this.phase === 'final' ? this.yes.has(s.id) : this.votes.has(s.id),
       })),
       me: me && !me.gone
         ? {
             role: me.role, alive: me.alive, acted: this.picks.get(me.id) ?? null,
             votes: this.phase === 'final' ? (this.yes.has(me.id) ? Number(this.yes.get(me.id)) : null) : this.votes.get(me.id) ?? null,
-            canAct: me.alive && this.phase === 'night' && me.role !== 'citizen',
+            canAct: can.length > 0 && !this.rest.has(me.id), targets: can, canSkip: me.role === 'reporter' && can.length > 0 && !this.picks.has(me.id) && !this.rest.has(me.id),
           }
         : null,
-      mates: mafia ? this.seats.filter((s) => s.role === 'mafia' && s.id !== viewer).map((s) => s.id) : [],
-      picks: mafia && this.phase === 'night' ? Object.fromEntries([...this.picks].filter(([k]) => this.seat(k)?.role === 'mafia')) : {},
+      mates: gang ? this.seats.filter((s) => this.gang(s) && s.id !== viewer).map((s) => s.id) : [],
+      picks: gang && this.phase === 'night' ? Object.fromEntries([...this.picks].filter(([k]) => this.seat(k)?.role === 'mafia')) : {},
       checks: me?.role === 'police' ? this.checks.get(me.id) ?? [] : [],
+      memo: me && !me.gone ? me.memo : [],
+      cast: this.seats.reduce<MafiaView['cast']>((c, s) => ((c[s.role] = (c[s.role] ?? 0) + 1), c), {}),
       candidates: this.phase === 'vote' || this.phase === 'revote' ? this.candidates : [],
       accused: this.accused,
       tally: this.phase === 'vote' || this.phase === 'revote' ? null : this.tally,

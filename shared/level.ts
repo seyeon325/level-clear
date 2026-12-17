@@ -22,11 +22,18 @@ export interface GameDef {
   how: string[];
 }
 
+/** 게임 목록의 묶음 */
+export const GAME_GROUPS: { name: string; desc: string; games: GameId[] }[] = [
+  { name: '메인 추천', desc: '짧고 다 같이 하기 좋아요', games: ['territory', 'hide', 'dodge'] },
+  { name: '소셜', desc: '이야기하면서 즐겨요', games: ['mafia', 'liar'] },
+  { name: '힐링', desc: '혼자서도, 중간에도 들어갈 수 있어요', games: ['snow', 'dig'] },
+  { name: '가벼운 보드게임', desc: '두 명이면 바로', games: ['rps', 'omok'] },
+];
 export const GAMES: GameDef[] = [
   {
     id: 'mafia', name: '모닥불 마피아', en: 'CAMPFIRE MAFIA', min: 6, max: 12, time: '6~12분', healing: false,
     desc: '모닥불에 둘러앉아 마피아를 찾아내는 정통 마피아 게임',
-    how: ['밤에는 마피아·경찰·의사가 능력을 써요.', '낮에는 이야기하고 투표로 의심되는 사람을 지목해요.', '마피아를 모두 찾으면 시민 승리, 마피아 수가 나머지와 같아지면 마피아 승리.'],
+    how: ['밤에는 직업마다 다른 능력을 써요. 직업은 11가지, 매 판 구성이 달라져요.', '낮에는 이야기하고 투표로 의심되는 사람을 지목해요.', '마피아를 모두 찾으면 시민 승리, 마피아 편의 수가 나머지와 같아지면 마피아 승리. 광대는 처형당하면 혼자 승리!'],
   },
   {
     id: 'hide', name: '숨바꼭질', en: 'HIDE & SEEK', min: 4, max: 12, time: '2~3분', healing: false,
@@ -202,15 +209,16 @@ export interface ScheduleRow {
   title: string;
 }
 export const DEFAULT_SCHEDULE: ScheduleRow[] = [
-  { time: '16:40', title: '입장 · 굿즈 지급 · 플레이어 패스 등록' },
+  { time: '16:40', title: '입장 · 굿즈 · 푸드코트 · VR 자유 체험' },
   { time: '17:00', title: '개회 및 학생회 활동 보고' },
-  { time: '17:10', title: '4학년 선배님 축하' },
-  { time: '17:20', title: '선후배 Q&A' },
-  { time: '17:30', title: '웹 게임 라운지 · VR 자유 체험' },
+  { time: '17:08', title: '졸업전시 회고 · 4학년 선배님 축하' },
+  { time: '17:18', title: '선후배 Q&A' },
+  { time: '17:28', title: '게임 · 플레이어 패스 안내' },
+  { time: '17:30', title: '자유 활동 — 웹 게임 · VR · 애프터 갤러리' },
   { time: '18:05', title: '활동 인증 · 경품 자격 최종 확인' },
   { time: '18:10', title: '럭키 드로우' },
-  { time: '18:22', title: '소원 트리 점등 · 엔딩' },
-  { time: '18:27', title: '단체 사진 · 폐회' },
+  { time: '18:21', title: '졸업전시 · 소원 트리 엔딩' },
+  { time: '18:25', title: '단체 사진 · 폐회' },
   { time: '18:30', title: '뒤풀이 — 역전할머니맥주' },
 ];
 
@@ -393,6 +401,8 @@ export interface EventState {
   screen: ScreenView;
   /** 새 게임 시작 잠금 */
   roomsLocked: boolean;
+  /** 새로 시작할 수 없는 게임 */
+  closedGames: GameId[];
   /** 연습 봇을 부를 수 있는지 */
   bots: boolean;
   online: number;
@@ -481,8 +491,39 @@ export interface GameChat {
 
 // ------------------------------------------------------------------ 게임별 화면 상태 (서버가 사람마다 가려서 보냄)
 
-export type MafiaRole = 'citizen' | 'mafia' | 'police' | 'doctor';
-export const MAFIA_ROLE_NAME: Record<MafiaRole, string> = { citizen: '시민', mafia: '마피아', police: '경찰', doctor: '의사' };
+export type MafiaRole = 'citizen' | 'mafia' | 'police' | 'doctor' | 'spy' | 'soldier' | 'politician' | 'reporter' | 'detective' | 'medium' | 'jester';
+export const MAFIA_ROLE_NAME: Record<MafiaRole, string> = {
+  citizen: '시민', mafia: '마피아', police: '경찰', doctor: '의사', spy: '스파이', soldier: '군인', politician: '정치인', reporter: '기자', detective: '탐정', medium: '영매', jester: '광대',
+};
+export const MAFIA_ROLE_TEXT: Record<MafiaRole, string> = {
+  mafia: '밤마다 동료와 한 명을 골라 탈락시켜요. 정체를 들키지 마세요.',
+  spy: '마피아 편이에요. 밤마다 한 명의 직업을 알아내고, 마피아를 찾으면 한패가 돼요.',
+  police: '밤마다 한 명을 조사해 마피아인지 알 수 있어요.',
+  doctor: '밤마다 한 명을 지켜요. 마피아의 공격을 막을 수 있어요.',
+  soldier: '마피아의 공격을 한 번 버텨내요. 대신 정체가 모두에게 알려져요.',
+  politician: '투표로는 처형되지 않아요. 대신 그때 정체가 모두에게 알려져요.',
+  reporter: '둘째 날 밤부터 딱 한 번, 한 명을 취재해 다음 날 아침 직업을 모두에게 보도해요.',
+  detective: '밤마다 한 명을 미행해 그 사람이 누구를 찾아갔는지 알아내요.',
+  medium: '밤마다 탈락한 사람 한 명과 이야기해 직업을 알아내요.',
+  jester: '투표로 처형당하면 혼자 승리해요. 수상하게 굴어보세요.',
+  citizen: '낮에 이야기를 나누고 투표로 마피아를 찾아내세요.',
+};
+/** 어느 편인지 (광대는 혼자) */
+export const MAFIA_SIDE = (r: MafiaRole): 'mafia' | 'solo' | 'citizen' => (r === 'mafia' || r === 'spy' ? 'mafia' : r === 'jester' ? 'solo' : 'citizen');
+/** 인원별 구성: 특수 직업은 매 판 무작위로 섞임 */
+export function mafiaRoles(n: number, rnd: () => number = Math.random): MafiaRole[] {
+  const special: MafiaRole[] = ['soldier', 'politician', 'reporter', 'detective', 'medium'];
+  for (let i = special.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [special[i], special[j]] = [special[j], special[i]];
+  }
+  const out: MafiaRole[] = ['mafia', 'police', 'doctor'];
+  if (n >= 8) out.push('mafia', 'jester');
+  if (n >= 11) out.push('spy');
+  out.push(...special.slice(0, n >= 12 ? 4 : n >= 10 ? 3 : n >= 7 ? 2 : 1));
+  while (out.length < n) out.push('citizen');
+  return out;
+}
 export type MafiaPhase = 'role' | 'night' | 'dawn' | 'day' | 'vote' | 'revote' | 'defense' | 'final' | 'verdict' | 'end';
 export interface MafiaView {
   g: 'mafia';
@@ -490,13 +531,18 @@ export interface MafiaView {
   day: number;
   endsAt: number;
   seats: { id: number; nickname: string; look: number; alive: boolean; away: boolean; role: MafiaRole | null; voted: boolean }[];
-  me: { role: MafiaRole; alive: boolean; acted: number | null; votes: number | null; canAct: boolean } | null;
+  /** targets: 오늘 밤 고를 수 있는 사람 · canSkip: 능력을 아껴도 되는지 */
+  me: { role: MafiaRole; alive: boolean; acted: number | null; votes: number | null; canAct: boolean; targets: number[]; canSkip: boolean } | null;
   /** 마피아 동료 (마피아에게만) */
   mates: number[];
   /** 마피아끼리 보는 지목 현황 */
   picks: Record<number, number>;
   /** 경찰 조사 기록 (경찰에게만) */
   checks: { id: number; mafia: boolean }[];
+  /** 내 능력으로 알아낸 것 (본인에게만) */
+  memo: string[];
+  /** 이번 판에 들어 있는 직업과 수 (누구인지는 비공개) */
+  cast: Partial<Record<MafiaRole, number>>;
   candidates: number[];
   accused: number | null;
   tally: Record<number, number> | null;
@@ -764,6 +810,9 @@ export interface AdminInfo {
   works: Work[];
   workNotes: AdminWorkNote[];
   preReview: boolean;
+  closedGames: GameId[];
+  /** 저장 상태 */
+  saving: { okAt: number; error: string | null; fails: number; boot: string | null; snapAt: number; snaps: number; disk: boolean | null };
   uptime: number;
   spectators: number;
 }
@@ -773,6 +822,8 @@ export type AdmReq =
   | { op: 'mode'; mode: Mode }
   | { op: 'screen'; view: ScreenView }
   | { op: 'lockRooms'; v: boolean }
+  | { op: 'closeGames'; games: GameId[] }
+  | { op: 'snapshot' }
   | { op: 'botsOn'; v: boolean }
   | { op: 'notice'; text: string }
   | { op: 'issued'; from: number; to: number }

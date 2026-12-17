@@ -6,7 +6,7 @@
  * 채널: 'all' = 접속한 모두 / plaza.channel = 마을에 있는 사람(게임 중이면 빠짐) / 개인 소켓
  */
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
@@ -67,6 +67,16 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const startedAt = Date.now();
 
 const store = new LevelStore(path.join(DATA_DIR, 'level.json'));
+/** 기록 폴더가 재배포에도 남는 별도 디스크인지 (Render 등 리눅스에서만 판단, 모르면 null) */
+const onDisk: boolean | null = (() => {
+  if (process.platform !== 'linux') return null;
+  try {
+    return statSync(DATA_DIR).dev !== statSync('/').dev;
+  } catch {
+    return false;
+  }
+})();
+let closing = false;
 const adminTokens = new Map<string, number>();
 function adminTokenValid(token: unknown): boolean {
   if (typeof token !== 'string') return false;
@@ -92,7 +102,7 @@ function lanUrls(port: number) {
   return urls;
 }
 
-app.get('/healthz', (_req, res) => res.json({ ok: true, players: plaza.onlineCount, up: Math.round((Date.now() - startedAt) / 1000) }));
+app.get('/healthz', (_req, res) => res.json({ ok: true, players: plaza.onlineCount, up: Math.round((Date.now() - startedAt) / 1000), saving: !store.saving.error, disk: onDisk }));
 app.get('/api/info', (_req, res) => res.json({ publicUrl: PUBLIC_URL || null, lanUrls: lanUrls(IS_PROD ? PORT : 5173), players: plaza.onlineCount, issued: store.d.issued }));
 // 행사 뒤에도 롤링페이퍼·방명록을 볼 수 있는 공개 데이터 (숨긴 글·실명 제외)
 app.get('/api/memory', (_req, res) => {
@@ -143,13 +153,32 @@ app.get('/api/admin/csv/:kind', needAdmin, (req, res) => {
 });
 app.get('/api/admin/backup.json', needAdmin, (_req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="levelclear-backup-${stamp()}.json"`);
-  res.json(store.d);
+  res.json(store.backup());
 });
 app.post('/api/admin/restore', needAdmin, express.json({ limit: '8mb' }), (req, res) => {
-  if (!store.load(req.body)) return void res.status(400).json({ ok: false, reason: '백업 파일 형식이 올바르지 않아요.' });
-  store.flush();
+  const why = LevelStore.check(req.body);
+  if (why) return void res.status(400).json({ ok: false, reason: `복원하지 않았어요. ${why}` });
+  if (show.draw.phase === 'rolling') return void res.status(409).json({ ok: false, reason: '추첨이 진행 중이에요. 끝난 뒤 복원해주세요.' });
+  // 지금 있는 당첨 기록이 사라지면 같은 사람이 또 뽑힐 수 있으므로 한 번 더 확인
+  const incoming = req.body as { winners: { id: number; no: number }[]; passes: object };
+  const lostWin = store.d.winners.filter((w) => !incoming.winners.some((x) => x.id === w.id && x.no === w.no));
+  if (lostWin.length && req.query.force !== '1')
+    return void res.status(409).json({ ok: false, code: 'winners', reason: `지금 서버의 당첨 기록 ${lostWin.length}건(${lostWin.map((w) => `No.${w.no}`).join(', ')})이 이 파일에는 없어요.` });
+  if (!store.snapshot('before-restore')) return void res.status(500).json({ ok: false, reason: '지금 기록의 사본을 남기지 못해 복원하지 않았어요.' });
+  rooms.closeAll('운영진이 기록을 복원하고 있어요. 게임은 다시 시작해주세요.');
+  store.load(req.body);
+  if (!store.flush()) return void res.status(500).json({ ok: false, reason: '복원한 기록을 저장하지 못했어요. 저장 상태를 확인해주세요.' });
   show.syncDraw();
-  for (const s of sessions.all()) if (store.pass(s.no)) hooksTo(s.playerId, 'me', store.my(s.no));
+  for (const s of sessions.all()) {
+    if (store.pass(s.no)) {
+      hooksTo(s.playerId, 'me', store.my(s.no));
+      continue;
+    }
+    // 복원한 기록에 없는 사람은 다시 등록하도록 내보냄
+    const sock = sockOf(s.playerId);
+    removeSession(s, 'left');
+    sock?.disconnect(true);
+  }
   io.to(ALL).emit('works', store.works());
   sendEvent();
   log('백업을 복원했어요');
@@ -278,7 +307,8 @@ const rooms = new RoomManager({
     s.join(plaza.channel);
     s.emit('world', plaza.snapshot());
   },
-  startBlock: () =>
+  startBlock: (game) =>
+    game && store.d.closedGames.includes(game) ? `${GAME_BY_ID[game].name}은(는) 오늘 새로 시작하지 않아요. 다른 게임을 골라주세요.` :
     !PLAY_MODES.includes(store.d.mode) ? `지금은 ${MODE_NAME[store.d.mode]} 시간이에요. 자유 활동 시간에 다시 시작할 수 있어요.` : store.d.roomsLocked ? '새 게임 시작이 잠시 닫혀 있어요.' : null,
   botsOn: () => store.d.bots !== false,
   finished: (game, o) => {
@@ -349,7 +379,7 @@ function admins(): IOSocket[] {
 
 function eventState(forAdmin: boolean): EventState {
   return {
-    mode: store.d.mode, screen: store.d.screen, roomsLocked: store.d.roomsLocked, bots: store.d.bots !== false, online: plaza.onlineCount, wishes: store.wishes().length, schedule: store.d.schedule, qaLive: store.liveAsk(),
+    mode: store.d.mode, screen: store.d.screen, roomsLocked: store.d.roomsLocked, closedGames: store.d.closedGames, bots: store.d.bots !== false, online: plaza.onlineCount, wishes: store.wishes().length, schedule: store.d.schedule, qaLive: store.liveAsk(),
     vr: store.vrState(), draw: show.draw, ending: show.ending.preview && !forAdmin ? { ...ENDING_OFF, ...store.d.ending } : show.ending, workNotes: store.noteCount,
   };
 }
@@ -455,6 +485,7 @@ io.on('connection', (rawSocket) => {
 
   socket.on('join', (payload, ack) => {
     if (typeof ack !== 'function') return;
+    if (closing) return ack({ ok: false, reason: '서버를 다시 켜는 중이에요. 잠시 뒤 다시 눌러주세요.' });
     if (cool(`join:${socket.id}`, 500)) return ack({ ok: false, reason: '잠시 뒤에 다시 시도해주세요.' });
     const profile = sanitizeProfile(payload?.profile);
     if ('error' in profile) return ack({ ok: false, reason: profile.error });
@@ -588,6 +619,7 @@ io.on('connection', (rawSocket) => {
     const m = me(socket);
     if (!m) return ack(NOT_IN);
     if (!req || typeof req !== 'object' || flood()) return ack({ ok: false, reason: '조금 천천히 해주세요.' });
+    if (closing) return ack({ ok: false, reason: '서버를 다시 켜는 중이에요. 잠시 뒤 다시 해주세요.' });
     ack(handleLv(socket, m, req));
   });
 
@@ -604,6 +636,7 @@ io.on('connection', (rawSocket) => {
     if (typeof ack !== 'function') return;
     if (!isAdmin()) return ack({ ok: false, reason: '운영자 로그인이 필요해요.' });
     if (!req || typeof req !== 'object') return ack({ ok: false, reason: '알 수 없는 요청이에요.' });
+    if (closing) return ack({ ok: false, reason: '서버를 다시 켜는 중이에요.' });
     ack(handleAdm(req));
   });
 
@@ -812,6 +845,7 @@ function handleAdm(req: AdmReq): AdmRes {
           }),
           rooms: rooms.list(), wishes: store.adminWishes(), questions: store.adminAsks(), winners: show.draw.phase === 'rolling' ? store.d.winners.slice(0, -1) : store.d.winners,
           drawPool: store.d.drawPool, vrRecords: store.d.vrRecords, works: store.works(true), workNotes: store.adminNotes(), preReview: store.d.preReview,
+          saving: { ...store.saving, disk: onDisk }, closedGames: store.d.closedGames,
           uptime: Date.now() - startedAt, spectators: [...io.sockets.sockets.values()].filter((s) => (s as IOSocket).data.spectator).length,
         },
       };
@@ -844,6 +878,15 @@ function handleAdm(req: AdmReq): AdmRes {
       store.save();
       sendEvent(true);
       return ok;
+    case 'closeGames': {
+      const l = Array.isArray(req.games) ? GAME_IDS.filter((g) => req.games.includes(g)) : [];
+      store.d.closedGames = l;
+      store.save();
+      sendEvent(true);
+      return ok;
+    }
+    case 'snapshot':
+      return store.flush() && store.snapshot('manual') ? ok : bad('사본을 남기지 못했어요. 저장 상태를 확인해주세요.');
     case 'lockRooms':
       store.d.roomsLocked = !!req.v;
       store.save();
@@ -1017,12 +1060,13 @@ function handleAdm(req: AdmReq): AdmRes {
       sendEvent();
       return ok;
     // ---------------------------------------------------------------- 럭키 드로우
-    case 'drawLock':
+    case 'drawLock': {
       if (show.draw.phase === 'rolling') return bad('추첨이 진행 중이에요.');
-      store.lockPool(!!req.v);
+      const r = store.lockPool(!!req.v);
       show.syncDraw();
       sendEvent(true);
-      return ok;
+      return r;
+    }
     case 'drawReady':
       if (![1, 2, 3].includes(req.rank)) return bad('등수를 골라주세요.');
       store.d.screen = 'draw';
@@ -1038,7 +1082,10 @@ function handleAdm(req: AdmReq): AdmRes {
       const w = store.d.winners.find((x) => x.id === req.id && !x.voided);
       if (!w) return bad('당첨 기록을 찾을 수 없어요.');
       w.voided = sanitizeText(req.reason, 60) ?? '부재';
-      store.flush();
+      if (!store.flush()) {
+        w.voided = null;
+        return bad('취소를 저장하지 못했어요. 다시 눌러주세요.');
+      }
       show.voided(w.id);
       const id = playerOf(w.no);
       if (id !== null) hooksTo(id, 'me', store.my(w.no));
@@ -1048,8 +1095,12 @@ function handleAdm(req: AdmReq): AdmRes {
     case 'drawClaim': {
       const w = store.d.winners.find((x) => x.id === req.id);
       if (!w) return bad('당첨 기록을 찾을 수 없어요.');
+      const was = w.claimed;
       w.claimed = !!req.v;
-      store.flush();
+      if (!store.flush()) {
+        w.claimed = was;
+        return bad('수령 여부를 저장하지 못했어요. 다시 눌러주세요.');
+      }
       return ok;
     }
     // ---------------------------------------------------------------- 엔딩
@@ -1112,13 +1163,27 @@ process.on('uncaughtException', (e) => console.error('[예외]', e));
 process.on('unhandledRejection', (e) => console.error('[예외]', e));
 
 function shutdown() {
+  if (closing) return;
+  closing = true; // 새 요청은 받지 않고
   plaza.stop();
   rooms.stop();
   show.stop();
-  store.flush();
+  // 손에 들고 있던 음식은 가방으로 되돌려 저장
+  for (const s of sessions.all()) {
+    const p = plaza.get(s.playerId);
+    if (p?.food && !p.eating) {
+      store.putFood(s.no, p.food);
+      p.food = null;
+    }
+  }
+  const saved = store.flush();
+  store.snapshot('stop');
+  log(saved ? '기록을 저장하고 서버를 끕니다' : '저장하지 못한 채 꺼집니다! 저장 오류를 확인하세요');
   io.close();
   httpServer.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// 윈도우에는 SIGTERM 이 없어 자동 시험에서는 메시지로 정상 종료를 확인
+process.on('message', (m) => m === 'shutdown' && shutdown());

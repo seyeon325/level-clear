@@ -509,3 +509,6 @@
 .first-tip p {
   margin-bottom: 10px;
 }
+/* 마지막 장면은 단체 사진용이라 위아래가 잘리지 않게 */
+.show:not(.port) .sh-final { gap: calc(var(--u) * 34); }
+.show:not(.port) .sh-final .lc-logo { width: calc(var(--u) * 500) !important; height: auto !important; }

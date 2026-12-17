@@ -14,7 +14,7 @@ import { App } from './ui/App';
 import { btn, h } from './ui/dom';
 import { Hud } from './ui/Hud';
 import { showLogin, showMessage, VillageBackdrop } from './ui/LoginScreen';
-import { openPass } from './ui/menus';
+import { openPass, openTree } from './ui/menus';
 import { openLobby } from './ui/rooms';
 import { showRequest } from './ui/SocialMenu';
 import { WorldOverlay } from './ui/WorldOverlay';
@@ -250,6 +250,8 @@ export async function runPlayer(root: HTMLElement, splash: HTMLElement, forceLit
     if (!entered || replaced) return;
     clearTimeout(lostT);
     let r = Storage.token ? await net.resume(Storage.token) : null;
+    const restarted = !!r && !r.ok && r.code === 'expired';
+    const had = store.pass;
     if (!r?.ok && Storage.profile) {
       const me = store.self;
       r = await net.join(Storage.profile, { pos: me ? { x: me.x, y: me.y } : undefined });
@@ -260,6 +262,12 @@ export async function runPlayer(root: HTMLElement, splash: HTMLElement, forceLit
       store.entered(r);
       applyPrefs();
       sync();
+      // 서버가 다시 켜졌을 때: 기록이 정말 남아 있는지 비교해 보고 안내
+      if (restarted && had) {
+        const kept = had.acts.every((a) => r!.ok && r!.pass.acts.includes(a));
+        if (kept) app.toast('서버 연결이 복구되었습니다. 기존 활동 기록은 유지됩니다. 중단된 게임은 다시 시작해 주세요.', '', 7000);
+        else app.toast('다시 연결됐지만 활동 기록 일부가 보이지 않아요. 운영진에게 알려주세요.', '', 9000);
+      }
     } else {
       setConn(null);
       const m = showMessage(root, '다시 들어와 주세요', r && !r.ok ? r.reason : '연결을 되찾지 못했어요.', '새로고침', () => location.reload());
@@ -279,7 +287,22 @@ export async function runPlayer(root: HTMLElement, splash: HTMLElement, forceLit
     if (!localStorage.getItem('level.help')) {
       localStorage.setItem('level.help', '1');
       const touch = navigator.maxTouchPoints > 0;
-      const tip = h('div', { class: 'first-tip' }, h('p', {}, app.lite ? '간편 모드예요. 오른쪽 위 메뉴에서 메시지, Q&A, 게임 방을 열 수 있어요.' : touch ? '왼쪽 아래를 밀어서 걷고, 가까이 가면 오른쪽에 버튼이 나와요.' : 'WASD·방향키로 걷고, E 또는 Space로 상호작용해요.'), h('p', {}, '내 포인트와 코인은 왼쪽 위 패스에서 볼 수 있어요.'), btn('시작하기', () => tip.remove(), 'main wide'));
+      const go = (fn: () => void) => () => (tip.remove(), fn());
+      const tip = h(
+        'div',
+        { class: 'first-tip', role: 'dialog', 'aria-label': '처음 안내' },
+        h('button', { type: 'button', class: 'tip-x', 'aria-label': '안내 닫기', onclick: () => tip.remove() }, '건너뛰기'),
+        h(
+          'ol',
+          {},
+          h('li', {}, app.lite ? '간편 모드예요. 오른쪽 위 메뉴에서 모두 할 수 있어요.' : touch ? '왼쪽 아래를 밀어서 걷고, 가까이 가면 오른쪽에 버튼이 나와요.' : 'WASD·방향키로 걷고, E 또는 Space로 상호작용해요.'),
+          h('li', {}, '위쪽 ‘바로 놀기’를 누르면 같이 할 사람을 찾아줘요.'),
+          h('li', {}, '게임과 교류로 3포인트를 모으면 경품 추첨에 참여해요.'),
+        ),
+        btn('바로 놀기', go(async () => void ((await app.lv({ op: 'quick' })) && openLobby(app))), 'main wide'),
+        btn('소원·축하 남기기', go(() => void openTree(app)), 'wide'),
+        btn('겨울 마을 둘러보기', go(() => {}), 'ghost wide'),
+      );
       root.append(tip);
     }
   } catch {

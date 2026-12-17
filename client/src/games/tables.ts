@@ -1,9 +1,10 @@
 /** 앉아서 하는 게임: 마피아 · 라이어 · 가위바위보 · 오목 · 발굴 작업실 */
 import {
-  beats, DIG_BINS, GEMS, HANDS, MAFIA_ROLE_NAME, workImg,
-  type DigPiece, type DigView, type GameAct, type GameDelta, type GameView, type Hand, type LiarView, type MafiaPhase, type MafiaView, type OmokView, type RpsView,
+  beats, DIG_BINS, GEMS, HANDS, MAFIA_ROLE_NAME, MAFIA_ROLE_TEXT, MAFIA_SIDE, workImg,
+  type DigPiece, type DigView, type GameAct, type GameDelta, type GameView, type Hand, type LiarView, type MafiaPhase, type MafiaRole, type MafiaView, type OmokView, type RpsView,
 } from '../../../shared/level';
 import { sfx } from '../audio/Sound';
+import { buildFlameSheet, buildProp } from '../game/art/props';
 import type { App } from '../ui/App';
 import { CharacterPreview } from '../ui/CharacterPreview';
 import { btn, fill, h } from '../ui/dom';
@@ -50,12 +51,20 @@ abstract class TableView implements GameUi {
 // ------------------------------------------------------------------ 마피아
 
 const PHASE: Record<MafiaPhase, string> = { role: '역할 확인', night: '밤', dawn: '아침', day: '낮 토론', vote: '투표', revote: '재투표', defense: '최후 변론', final: '찬반 투표', verdict: '투표 결과', end: '게임 종료' };
-const ROLE_TEXT = {
-  mafia: '밤마다 동료와 한 명을 골라 탈락시켜요. 정체를 들키지 마세요.',
-  police: '밤마다 한 명을 조사해 마피아인지 알 수 있어요.',
-  doctor: '밤마다 한 명을 지켜요. 마피아의 공격을 막을 수 있어요.',
-  citizen: '낮에 이야기를 나누고 투표로 마피아를 찾아내세요.',
-} as const;
+const SIDE = { mafia: '마피아 편', citizen: '시민 편', solo: '혼자 승리' } as const;
+const CAST = ['mafia', 'solo', 'citizen'];
+/** 가운데에서 타오르는 모닥불 (그림 4장을 돌려 씀) */
+function campfire() {
+  const f = buildFlameSheet();
+  const k = 3;
+  return h(
+    'div',
+    { class: 'mf-camp', 'aria-hidden': 'true' },
+    h('div', { class: 'mf-flame', style: `width:${f.w * k}px;height:${f.h * k}px;background-image:url(${f.canvas.toDataURL()});background-size:${f.w * f.count * k}px ${f.h * k}px;--w:-${f.w * f.count * k}px` }),
+    copy(buildProp('campfire').canvas),
+  );
+}
+const VERB: Partial<Record<MafiaRole, string>> = { mafia: '지목', police: '조사', doctor: '보호', spy: '염탐', reporter: '취재', detective: '미행', medium: '접신' };
 
 export class MafiaUi extends TableView {
   private v: MafiaView | null = null;
@@ -67,7 +76,7 @@ export class MafiaUi extends TableView {
 
   constructor(app: App) {
     super(app, 'mafia');
-    this.el.append(h('div', { class: 'mf-sky', 'aria-hidden': 'true' }, h('i', { class: 'mf-fire' })), this.head, this.seats, this.act);
+    this.el.append(h('div', { class: 'mf-sky', 'aria-hidden': 'true' }, h('i', { class: 'mf-fire' })), this.head, this.seats, this.act, campfire());
   }
   private name(id: number | null) {
     return this.v?.seats.find((s) => s.id === id)?.nickname ?? '';
@@ -94,13 +103,13 @@ export class MafiaUi extends TableView {
     const r = v.me!.role;
     const card = h(
       'div',
-      { class: `role-card r-${r}` },
+      { class: `role-card r-${r} s-${MAFIA_SIDE(r)}` },
       h(
         'button',
         { type: 'button', class: 'role-in', onclick: () => card.remove() },
-        h('small', {}, '당신의 역할'),
+        h('small', {}, `당신의 역할 · ${SIDE[MAFIA_SIDE(r)]}`),
         h('h2', {}, MAFIA_ROLE_NAME[r]),
-        h('p', {}, ROLE_TEXT[r]),
+        h('p', {}, MAFIA_ROLE_TEXT[r]),
         v.mates.length ? h('p', { class: 'mates' }, `동료: ${v.mates.map((i) => this.name(i)).join(', ')}`) : null,
         h('small', {}, '옆 사람에게 보이지 않게 확인하고 눌러서 닫으세요'),
       ),
@@ -119,9 +128,9 @@ export class MafiaUi extends TableView {
     );
     const pickable = (id: number) => {
       const t = v.seats.find((x) => x.id === id);
-      if (!m?.alive || !t?.alive) return false;
-      if (v.phase === 'night') return m.canAct && !v.mates.includes(id) && !(m.role === 'mafia' && id === this.me) && !(m.role === 'police' && (id === this.me || m.acted !== null));
-      return (v.phase === 'vote' || v.phase === 'revote') && v.candidates.includes(id) && m.votes === null;
+      if (!m?.alive || !t) return false;
+      if (v.phase === 'night') return m.canAct && m.targets.includes(id) && !(m.role === 'police' && m.acted !== null);
+      return t.alive && (v.phase === 'vote' || v.phase === 'revote') && v.candidates.includes(id) && m.votes === null;
     };
     fill(
       this.seats,
@@ -138,8 +147,8 @@ export class MafiaUi extends TableView {
             onclick: () => ((this.sel = s.id), this.draw()),
           },
           this.face(s.id, s.look),
-          h('span', {}, s.nickname + (s.id === this.me ? ' (나)' : '')),
-          !s.alive ? h('em', {}, s.role ? MAFIA_ROLE_NAME[s.role] : '탈락') : s.role && v.phase === 'end' ? h('em', { class: s.role === 'mafia' ? 'bad' : '' }, MAFIA_ROLE_NAME[s.role]) : chk ? h('em', { class: chk.mafia ? 'bad' : 'good' }, chk.mafia ? '마피아' : '마피아 아님') : v.mates.includes(s.id) ? h('em', { class: 'bad' }, '동료') : null,
+          h('span', {}, s.nickname),
+          s.id === this.me && s.alive ? h('em', { class: 'me' }, '나') : s.role && s.id !== this.me ? h('em', { class: MAFIA_SIDE(s.role) === 'mafia' ? 'bad' : MAFIA_SIDE(s.role) === 'solo' ? 'solo' : 'good' }, MAFIA_ROLE_NAME[s.role]) : !s.alive ? h('em', {}, '탈락') : s.role && v.phase === 'end' ? h('em', {}, MAFIA_ROLE_NAME[s.role]) : chk ? h('em', { class: chk.mafia ? 'bad' : 'good' }, chk.mafia ? '마피아' : '마피아 아님') : v.mates.includes(s.id) ? h('em', { class: 'bad' }, '동료') : null,
           v.tally?.[s.id] ? h('i', { class: 'votes' }, `${v.tally[s.id]}표`) : picks ? h('i', { class: 'votes' }, `지목 ${picks}`) : s.voted ? h('i', { class: 'votes ok' }, '완료') : null,
         );
       }),
@@ -147,11 +156,12 @@ export class MafiaUi extends TableView {
     const out: (Node | null)[] = [v.news ? h('p', { class: 'mf-news' }, v.news) : null];
     if (m?.alive) {
       if (v.phase === 'night') {
-        if (m.role === 'citizen') out.push(h('p', { class: 'dim' }, '모두 잠든 밤이에요. 아침을 기다려주세요.'));
+        if (!m.canAct) out.push(h('p', { class: 'dim' }, m.role === 'reporter' && v.day < 2 ? '취재는 둘째 날 밤부터 할 수 있어요.' : '모두 잠든 밤이에요. 아침을 기다려주세요.'));
         else {
-          const verb = m.role === 'mafia' ? '지목' : m.role === 'police' ? '조사' : '보호';
+          const verb = VERB[m.role] ?? '선택';
           if (!(m.role === 'police' && m.acted !== null)) out.push(h('button', { type: 'button', class: 'btn main wide', disabled: this.sel === null, onclick: () => this.sel !== null && void this.ga({ t: 'pick', id: this.sel }) }, this.sel === null ? `${verb}할 사람을 고르세요` : `${this.name(this.sel)} ${verb}하기`));
-          if (m.acted !== null) out.push(h('p', { class: 'dim' }, `${this.name(m.acted)} 님을 ${verb}했어요.${m.role === 'police' ? '' : ' 아침이 되기 전까지 바꿀 수 있어요.'}`));
+          if (m.canSkip) out.push(btn('오늘은 아껴두기', () => void this.ga({ t: 'skip' }), 'wide'));
+          if (m.acted !== null) out.push(h('p', { class: 'dim' }, `${this.name(m.acted)} 님을 골랐어요.${m.role === 'police' ? '' : ' 아침이 되기 전까지 바꿀 수 있어요.'}`));
         }
       } else if (v.phase === 'vote' || v.phase === 'revote') {
         if (m.votes === null)
@@ -166,6 +176,8 @@ export class MafiaUi extends TableView {
       else if (v.phase === 'defense' && v.accused === this.me) out.push(h('div', { class: 'row between' }, h('span', { class: 'dim' }, '마지막으로 하고 싶은 말을 채팅에 적어주세요.'), btn('변론 끝', () => void this.ga({ t: 'skip' }), 'sm')));
       else if (v.phase === 'defense') out.push(h('p', { class: 'dim' }, `${this.name(v.accused)} 님의 이야기를 들어보세요.`));
     }
+    if (v.memo.length) out.push(h('div', { class: 'mf-memo' }, h('small', {}, '나만 아는 것'), ...v.memo.slice(-5).map((t) => h('p', {}, t))));
+    out.push(h('p', { class: 'mf-cast' }, '이번 판 직업', ...(Object.keys(MAFIA_ROLE_NAME) as MafiaRole[]).filter((r) => v.cast[r]).sort((a, b) => CAST.indexOf(MAFIA_SIDE(a)) - CAST.indexOf(MAFIA_SIDE(b))).map((r) => h('span', { class: `c-${MAFIA_SIDE(r)}` }, v.cast[r]! > 1 ? `${MAFIA_ROLE_NAME[r]} ${v.cast[r]}` : MAFIA_ROLE_NAME[r]))));
     fill(this.act, ...out);
   }
 }

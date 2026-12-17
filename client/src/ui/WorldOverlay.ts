@@ -21,6 +21,9 @@ interface Plate {
   lift: number;
   /** 모자 높이만큼 이름표를 더 올림 */
   extra: number;
+  self: boolean;
+  /** 붐벼서 이름표를 잠시 감춤 */
+  hid: boolean;
 }
 
 export interface CameraLike {
@@ -52,7 +55,7 @@ export class WorldOverlay {
       const el = document.createElement('div');
       el.className = 'plate';
       this.root.appendChild(el);
-      p = { el, bubble: null, bubbleTimer: 0, wx: info.x, wy: info.y, w: 0, h: 0, sx: 0, sy: 0, lift: 0, extra: 0 };
+      p = { el, bubble: null, bubbleTimer: 0, wx: info.x, wy: info.y, w: 0, h: 0, sx: 0, sy: 0, lift: 0, extra: 0, self: isSelf, hid: false };
       this.plates.set(info.id, p);
     }
     const hat = LOOKS[info.look]?.hat;
@@ -183,14 +186,24 @@ export class WorldOverlay {
       p.el.style.visibility = visible ? 'visible' : 'hidden';
       if (visible) list.push(p);
     }
-    // 이름표끼리 겹치면 위로 쌓기 (아래쪽 캐릭터가 앞에 있으므로 우선)
-    list.sort((a, b) => b.sy - a.sy);
-    for (let i = 0; i < list.length; i++) {
-      const a = list[i];
+    // 붐비면 가까운 사람 이름부터: 나는 항상, 멀리 있는 사람은 감춤 (경계에서 깜빡이지 않게 여유를 둠)
+    const me = list.find((p) => p.self);
+    const ox = me ? me.sx : viewW / 2;
+    const oy = me ? me.sy : viewH / 2;
+    const dist = (p: Plate) => Math.hypot(p.sx - ox, p.sy - oy) * (p.hid ? 1.12 : 1);
+    const keep = me ? 12 : 26;
+    const rank = list.map((p) => ({ p, d: dist(p) })).sort((a, b) => Number(b.p.self) - Number(a.p.self) || a.d - b.d);
+    rank.forEach((r, i) => (r.p.hid = i >= keep));
+    const shown = rank.slice(0, keep).map((r) => r.p);
+    // 이름표끼리 겹치면 위로 쌓기 (나 먼저, 그다음 아래쪽 캐릭터)
+    shown.sort((a, b) => Number(b.self) - Number(a.self) || b.sy - a.sy);
+    for (let i = 0; i < shown.length; i++) {
+      const a = shown[i];
       for (let guard = 0; guard < 6; guard++) {
         let bumped = false;
         for (let j = 0; j < i; j++) {
-          const b = list[j];
+          const b = shown[j];
+          if (b.hid) continue;
           const ay = a.sy - a.lift;
           const by = b.sy - b.lift;
           if (Math.abs(a.sx - b.sx) < (a.w + b.w) / 2 + 2 && Math.abs(ay - by) < a.h + 1) {
@@ -200,8 +213,14 @@ export class WorldOverlay {
         }
         if (!bumped) break;
       }
+      // 세 줄 넘게 쌓이면 누구 이름인지 알 수 없으니 감춤
+      if (!a.self && a.lift > (a.h + 1) * 2.5) {
+        a.hid = true;
+        a.lift = 0;
+      }
     }
     for (const p of list) {
+      if (p.hid) p.el.style.visibility = 'hidden';
       const top = Math.round(p.sy - p.h - p.lift);
       p.el.style.transform = `translate3d(${Math.round(p.sx - p.w / 2)}px, ${top}px, 0)`;
       p.el.classList.toggle('stacked', p.lift > 0);
