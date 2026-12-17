@@ -253,7 +253,7 @@ export abstract class ArenaView {
       c.height = H;
     }
     if (this.watch) this.Z = Math.min(W / this.w, H / this.hgt);
-    else this.Z = Math.max(2, Math.round(Math.min(W / 220, H / 220)));
+    else this.Z = Math.max(2, Math.round(Math.min(W / 190, H / 210)));
     const vw = W / this.Z;
     const vh = H / this.Z;
     const at = (p: number, v: number, full: number) => (v >= full ? (full - v) / 2 : Math.max(0, Math.min(full - v, p - v / 2)));

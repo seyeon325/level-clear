@@ -958,3 +958,9 @@
   height: 48px;
   object-fit: contain;
 }
+
+@media (max-width: 520px) {
+  .g-expo .g-name small {
+    display: none;
+  }
+}

@@ -18,7 +18,7 @@ export class VillageBackdrop {
   private flakes = Array.from({ length: 70 }, () => ({ x: Math.random(), y: Math.random(), v: 0.02 + Math.random() * 0.04, s: Math.random() > 0.75 ? 2 : 1, p: Math.random() * 6 }));
   private last = 0;
 
-  constructor(wishes = 24, private focusY = TREE.y - 70) {
+  constructor(wishes = 24, private focusY = TREE.y - 30) {
     this.base = villageStill(wishes);
     this.raf = requestAnimationFrame(this.draw);
   }
@@ -45,8 +45,8 @@ export class VillageBackdrop {
     g.fillRect(0, 0, w, hh);
     g.drawImage(this.base, -sx, -sy);
     const grd = g.createLinearGradient(0, 0, 0, hh);
-    grd.addColorStop(0, 'rgba(20,26,38,0.5)');
-    grd.addColorStop(0.45, 'rgba(20,26,38,0.12)');
+    grd.addColorStop(0, 'rgba(20,26,38,0.78)');
+    grd.addColorStop(0.4, 'rgba(20,26,38,0.3)');
     grd.addColorStop(1, 'rgba(20,26,38,0.8)');
     g.fillStyle = grd;
     g.fillRect(0, 0, w, hh);
@@ -188,7 +188,7 @@ export function showLogin(parent: HTMLElement, net: Network, reason = ''): Promi
       h(
         'div',
         { class: 'login-in' },
-        h('div', { class: 'login-hero' }, logo(window.innerHeight < 640 ? 2 : 3), h('p', {}, '한 학기의 끝, 새로운 스테이지의 시작.'), h('p', { class: 'px' }, 'THANK YOU, PLAYERS.')),
+        h('div', { class: 'login-hero' }, logo(window.innerHeight < 860 ? 2 : 3), h('p', {}, '한 학기의 끝, 새로운 스테이지의 시작.'), h('p', { class: 'px' }, 'THANK YOU, PLAYERS.')),
         h(
           'form',
           { class: 'login-box', onsubmit: submit, novalidate: true },

@@ -1,7 +1,7 @@
 /** 시험용 참가자 — 실제 서버에 소켓으로 접속합니다 */
 import { randomUUID } from 'node:crypto';
 import { io, type Socket } from 'socket.io-client';
-import type { AdmReq, ArenaFrame, EndingWork, EventState, GameAct, GameChat, GameDelta, GameView, LvReq, LvRes, MyPass, RoomView, Wish } from '../shared/level';
+import type { AdmReq, ArenaFrame, EndingWork, EventState, GameAct, GameChat, GameDelta, GameView, LvReq, LvRes, MyPass, RoomSummary, RoomView, Wish } from '../shared/level';
 import type { ActResult, AdmRes, ClientToServerEvents, Grade, JoinResult, PlayerState, RoomSnapshot, ServerToClientEvents } from '../shared/protocol';
 
 export const URL_ = process.env.URL ?? 'http://localhost:3100';
@@ -21,6 +21,7 @@ export class Bot {
   token = '';
   pass!: MyPass;
   room: RoomView | null = null;
+  rooms: RoomSummary[] = [];
   why = '';
   view: GameView | null = null;
   frame: ArenaFrame | null = null;
@@ -55,6 +56,7 @@ export class Bot {
       this.frame = f;
       if (this.frames.length < 4000) this.frames.push(f);
     });
+    s.on('rooms', (l) => void (this.rooms = l));
     s.on('gd', (d) => void this.deltas.push(d));
     s.on('gc', (c) => void this.chats.push(c));
     s.on('ev', (e) => {
@@ -85,6 +87,7 @@ export class Bot {
     this.room = r.room;
     this.view = r.view;
     this.world = r.world;
+    this.rooms = r.rooms;
     const me = r.world.players.find((p) => p.id === r.selfId)!;
     this.x = me.x;
     this.y = me.y;

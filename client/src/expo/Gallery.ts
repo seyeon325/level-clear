@@ -65,7 +65,13 @@ function bakeHall() {
 export class GalleryArena extends ArenaView {
   private v!: ExpoView;
   private img = bakeHall();
-  private bench = buildProp('bench').canvas;
+  private bench = make(40, 16, (_g, R) => {
+    R(0, 2, 40, 7, '#2e2826');
+    R(1, 3, 38, 4, '#ffffff');
+    R(1, 7, 38, 1, '#c9ced3');
+    R(3, 9, 3, 7, '#2e2826');
+    R(34, 9, 3, 7, '#2e2826');
+  });
   private table = buildProp('rpsTable').canvas;
   private works: Work[] = [];
   private photoMode = false;
@@ -146,6 +152,15 @@ export class GalleryArena extends ArenaView {
       for (let x = 310 - off; x < 570; x += w) this.pic(g, workImg('line0'), x, 44, w, 18);
       g.restore();
     }
+    // 바닥 그래픽: 전시 소개 자리
+    ['w-gawi', 'w-bawi', 'w-bo'].forEach((n, k) => {
+      const i = expoImg(png(n));
+      if (!i) return;
+      const w = (i.naturalWidth / i.naturalHeight) * 17;
+      g.globalAlpha = 0.85;
+      this.pic(g, png(n), EXPO.intro.x + (k - 1) * 46 - w / 2, EXPO.intro.y - 22, w, 17);
+      g.globalAlpha = 1;
+    });
     for (const f of EXPO.frames) {
       const w = this.works[f.i];
       const x = f.x - FRAME_W / 2;
@@ -207,6 +222,11 @@ export class GalleryArena extends ArenaView {
     drawChar(g, look, x, y, dir, moving, t);
   }
   protected override top(g: G, sx: (x: number) => number, sy: (y: number) => number, k: number) {
+    g.font = `700 ${12 * k}px "Pretendard Variable", Pretendard, sans-serif`;
+    g.fillStyle = '#0078a3';
+    g.fillText('전시 소개', sx(EXPO.intro.x), sy(EXPO.intro.y + 6));
+    g.fillText('포토존', sx(EXPO.photo.x), sy(EXPO.photo.y + 36));
+    g.fillText('가위바위보 테이블', sx(EXPO.table.x), sy(EXPO.table.y + 22));
     g.font = `600 ${11 * k}px "Pretendard Variable", Pretendard, sans-serif`;
     g.fillStyle = '#2e2826';
     for (const f of EXPO.frames) {
