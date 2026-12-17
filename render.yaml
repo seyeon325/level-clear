@@ -1,19 +1,27 @@
+# LEVEL CLEAR! — Render 배포 설정
+# starter: 행사 당일 60명 접속용 (free 는 CPU 0.1 이라 느려질 수 있고, 재시작하면 기록이 지워짐)
 services:
   - type: web
-    name: jjak-azit
+    name: level-clear
     runtime: node
-    plan: free
-    buildCommand: npm ci && npm run build
+    region: singapore
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: NODE_VERSION
-        value: 20
-      - key: PUBLIC_URL
-        sync: false
-      # 학회장 비밀번호: 값은 여기 적지 말고 Render 대시보드 Environment 에서만 입력
-      #  ADMIN_PASSWORD (비밀번호 문자열) 또는 ADMIN_PASSWORD_HASH (npm run hashpw 결과) 중 하나
+        value: 22
+      - key: DATA_DIR
+        value: /var/data
+      - key: PASS_FROM
+        value: 1
+      - key: PASS_TO
+        value: 70
+      # 운영자 비밀번호: 값은 여기 적지 말고 Render 화면에서만 입력
       - key: ADMIN_PASSWORD
-        sync: false
-      - key: ADMIN_PASSWORD_HASH
         sync: false
