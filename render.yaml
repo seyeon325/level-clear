@@ -1,23 +1,18 @@
 # LEVEL CLEAR! — Render 배포 설정
-# starter: 행사 당일 60명 접속용 (free 는 CPU 0.1 이라 느려질 수 있고, 재시작하면 기록이 지워짐)
+# free: 행사 후 보관용. 디스크가 없어서 재시작·잠들기(15분 무접속) 후에는 기록이 지워짐
+# 행사 당일처럼 쓰려면 plan: starter + disk 블록을 다시 넣기
 services:
   - type: web
     name: level-clear
     runtime: node
     region: singapore
-    plan: starter
+    plan: free
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /healthz
-    disk:
-      name: data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: 22
-      - key: DATA_DIR
-        value: /var/data
       - key: PASS_FROM
         value: 1
       - key: PASS_TO
