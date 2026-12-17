@@ -113,6 +113,8 @@ export function openPhotoResult(app: App, src: HTMLCanvasElement, frame: FrameKi
     a.remove();
     app.toast('사진을 저장했어요.');
   };
-  s.body.append(tabs, out, btn('저장하기', () => void save(), 'main wide'), h('p', { class: 'dim' }, '저장이 안 되면 사진을 길게 눌러 저장하세요.'));
+  const wait = h('p', { class: 'photo-wait' }, '사진을 만들고 있어요…');
+  out.addEventListener('load', () => wait.remove());
+  s.body.append(tabs, wait, out, btn('저장하기', () => void save(), 'main wide'), h('p', { class: 'dim' }, '저장이 안 되면 사진을 길게 눌러 저장하세요.'));
   void draw();
 }

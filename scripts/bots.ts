@@ -205,9 +205,9 @@ const report = () => {
   const s = [...lat].sort((a, b) => a - b);
   const q = (p: number) => s[Math.floor(s.length * p)] ?? 0;
   const on = bots.filter((b) => b.sock.connected).length;
-  const playing = bots.filter((b) => b.view).length;
+  const playing = bots.filter((b) => b.view && b.room?.phase === 'playing').length;
   const kinds = new Map<string, number>();
-  for (const b of bots) if (b.view) kinds.set(b.view.g, (kinds.get(b.view.g) ?? 0) + 1);
+  for (const b of bots) if (b.view && b.room?.phase === 'playing') kinds.set(b.view.g, (kinds.get(b.view.g) ?? 0) + 1);
   const sec = (Date.now() - t0) / 1000;
   console.log(`${Math.round(sec)}초 · 연결 ${on}/${bots.length} · 게임 중 ${playing} (${[...kinds].map(([k, n]) => `${k} ${n}`).join(', ')}) · 응답 p50 ${q(0.5)}ms p95 ${q(0.95)}ms 최대 ${q(1 - 1e-9)}ms · 수신 1인 평균 ${(bytes / bots.length / sec / 1024).toFixed(1)}KB/s · 실패 ${fails}`);
 };

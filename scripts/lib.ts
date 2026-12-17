@@ -46,7 +46,7 @@ export class Bot {
     s.on('room', (r, why) => {
       this.room = r;
       this.why = why ?? '';
-      if (!r) this.view = null;
+      if (!r || r.phase === 'lobby') this.view = null;
     });
     s.on('gv', (v) => {
       this.view = v;

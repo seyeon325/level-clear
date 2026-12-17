@@ -637,6 +637,7 @@ textarea.field {
   position: absolute;
   top: 0;
   left: 0;
+  transform: translate(-999px, -999px);
   max-width: 190px;
   padding: 5px 9px;
   font-size: 13px;

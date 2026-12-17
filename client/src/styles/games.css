@@ -964,3 +964,9 @@
     display: none;
   }
 }
+
+.photo-wait {
+  padding: 18vh 0;
+  text-align: center;
+  color: var(--text-2);
+}

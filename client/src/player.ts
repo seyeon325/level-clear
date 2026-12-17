@@ -277,7 +277,7 @@ export async function runPlayer(root: HTMLElement, splash: HTMLElement, forceLit
     if (!localStorage.getItem('level.help')) {
       localStorage.setItem('level.help', '1');
       const touch = navigator.maxTouchPoints > 0;
-      const tip = h('div', { class: 'first-tip' }, h('p', {}, touch ? '왼쪽 아래를 밀어서 걷고, 가까이 가면 오른쪽에 버튼이 나와요.' : 'WASD·방향키로 걷고, E 또는 Space로 상호작용해요.'), h('p', {}, '내 포인트와 코인은 왼쪽 위 패스에서 볼 수 있어요.'), btn('시작하기', () => tip.remove(), 'main wide'));
+      const tip = h('div', { class: 'first-tip' }, h('p', {}, app.lite ? '간편 모드예요. 오른쪽 위 메뉴에서 메시지, Q&A, 게임 방을 열 수 있어요.' : touch ? '왼쪽 아래를 밀어서 걷고, 가까이 가면 오른쪽에 버튼이 나와요.' : 'WASD·방향키로 걷고, E 또는 Space로 상호작용해요.'), h('p', {}, '내 포인트와 코인은 왼쪽 위 패스에서 볼 수 있어요.'), btn('시작하기', () => tip.remove(), 'main wide'));
       root.append(tip);
     }
   } catch {

@@ -3,6 +3,7 @@ import {
   ACTIVITY_IDS, ACTIVITY_NAME, BASE_ITEMS, ENDING_NAME, ENDING_ORDER, GAME_BY_ID, ITEM_INFO, MODE_NAME, MODES, NOTE_KIND, PRIZES, SCREEN_NAME, SCREEN_VIEWS, workImg, workSceneMs, wishMs, ENDING_MS,
   type AdminInfo, type AdminPass, type AdmReq, type ItemId, type Mode, type ScreenView,
 } from '../../shared/level';
+import { gradeLabel } from '../../shared/foods';
 import { Network } from './net/Network';
 import { EndingShow } from './show/EndingShow';
 import { WorldStore } from './state/WorldStore';
@@ -171,7 +172,7 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
       const rg = h('select', { class: 'field' }, ...[1, 2, 3, 4, 0].map((g) => h('option', { value: String(g) }, g ? `${g}학년` : '기타')));
       const paint = () => {
         const l = info.passes.filter((p) => !find || String(p.no) === find || no3(p.no).includes(find) || p.nickname.includes(find));
-        fill(list, table(['번호', '닉네임', '학년', '상태', '코인', '포인트', '자격', ''], l.map((p) => tr(p.blocked ? 'off' : '', `No.${no3(p.no)}`, p.nickname, p.gradeText, p.blocked ? '차단됨' : p.online ? p.room ?? '마을' : '접속 안 함', String(p.coins), `${p.points}P`, p.won ? h('span', { class: 'ok' }, `${p.won}등 당첨`) : p.excluded ? '추첨 제외' : p.eligible ? h('span', { class: 'ok' }, '가능') : p.social ? '포인트 부족' : p.points >= 3 ? '소셜 필요' : '-', b('관리', () => openPass(p.no)))), find ? '찾는 사람이 없어요.' : '아직 등록한 사람이 없어요.'));
+        fill(list, table(['번호', '닉네임', '학년', '상태', '코인', '포인트', '자격', ''], l.map((p) => tr(p.blocked ? 'off' : '', `No.${no3(p.no)}`, p.nickname, gradeLabel(p.grade, p.gradeText), p.blocked ? '차단됨' : p.online ? p.room ?? '마을' : '접속 안 함', String(p.coins), `${p.points}P`, p.won ? h('span', { class: 'ok' }, `${p.won}등 당첨`) : p.excluded ? '추첨 제외' : p.eligible ? h('span', { class: 'ok' }, '가능') : p.social ? '포인트 부족' : p.points >= 3 ? '소셜 필요' : '-', b('관리', () => openPass(p.no)))), find ? '찾는 사람이 없어요.' : '아직 등록한 사람이 없어요.'));
       };
       q.addEventListener('input', () => ((find = q.value.trim()), paint()));
       paint();
@@ -253,13 +254,24 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
       const ws = info.wishes.filter((w) => w.inEnding && !w.hidden && !w.pending);
       const wk = info.works.filter((w) => w.inEnding && !w.hidden);
       const notes = (id: number) => info.workNotes.filter((n) => n.work === id && n.inEnding && !n.hidden && n.kind !== 'ask').slice(0, 3).map((n) => ({ nickname: '', text: n.text }));
-      const ms = ENDING_MS.soon + ENDING_MS.expo + ENDING_MS.montage + ENDING_MS.gather + ENDING_MS.tree + ENDING_MS.fire + wk.reduce((a, w) => a + workSceneMs({ id: w.id, title: '', designers: [], image: '', notes: notes(w.id) }, e.workMs), 0) + ws.reduce((a, w) => a + wishMs(w.text, e.perMs), 0) + 38_000;
+      const length = (perMs: number, workMs: number) =>
+        ENDING_MS.soon + ENDING_MS.expo + ENDING_MS.montage + ENDING_MS.gather + ENDING_MS.tree + ENDING_MS.fire + 38_000 + wk.reduce((a, w) => a + workSceneMs({ id: w.id, title: '', designers: [], image: '', notes: notes(w.id) }, workMs), 0) + ws.reduce((a, w) => a + wishMs(w.text, perMs), 0);
+      const ms = length(e.perMs, e.workMs);
+      const fit = async () => {
+        let f = 1;
+        const at = () => [Math.max(2000, Math.round(35 * f) * 100), Math.max(2000, Math.round(42 * f) * 100)] as const;
+        while (f > 0.4 && length(...at()) > 300_000) f -= 0.02;
+        const [p, w] = at();
+        const left = length(p, w) - 300_000;
+        await run({ op: 'endingSet', perMs: p, workMs: w }, '길이를 맞췄어요');
+        if (left > 0) say(`가장 빠르게 해도 5분을 ${Math.ceil(left / 1000)}초 넘어요. 메시지나 작품을 조금 빼주세요.`, true);
+      };
       const per = inp({ type: 'number', step: '0.5', min: '2', max: '10', value: String(e.perMs / 1000), style: 'width:90px' });
       const wm = inp({ type: 'number', step: '0.5', min: '2', max: '15', value: String(e.workMs / 1000), style: 'width:90px' });
       const cmd = (label: string, c: 'next' | 'prev' | 'replay' | 'skip') => b(label, () => run({ op: 'ending', cmd: c }), '', { disabled: !on });
       return [
         h('p', {}, `메시지 ${ws.length}개, 작품 ${wk.length}점 · 자동으로 틀면 약 ${Math.floor(ms / 60000)}분 ${Math.round((ms % 60000) / 1000)}초`),
-        ms > 300_000 ? h('p', { class: 'dim' }, '시간표(18:22~18:27)보다 길어요. 아래에서 시간을 줄이거나 작품·메시지 탭에서 일부를 빼면 짧아져요.') : null,
+        ms > 300_000 ? row(h('span', { class: 'dim' }, '시간표(5분)보다 길어요.'), b('5분에 맞추기', fit, '', { disabled: on })) : null,
         row(on && !e.preview ? null : b('엔딩 시작', () => ask(`모든 휴대폰과 큰 화면에서 엔딩을 시작할까요?${playing().length ? `\n진행 중인 게임 ${playing().length}개는 멈춰요.` : ''}`) && run({ op: 'ending', cmd: 'start' }), 'main big'), on ? b('엔딩 끝내기', () => (e.preview || ask('엔딩을 끝내고 마을로 돌아갈까요?')) && run({ op: 'ending', cmd: 'end' }), 'warn big') : null),
         row(h('strong', {}, `지금: ${ENDING_NAME[e.phase]}${e.total ? ` ${e.idx + 1}/${e.total}` : ''}${e.preview ? ' (미리보기)' : ''}${e.paused ? ' · 멈춤' : ''}`)),
         row(cmd('이전', 'prev'), b(e.paused ? '계속' : '일시정지', () => run({ op: 'ending', cmd: e.paused ? 'resume' : 'pause' }), '', { disabled: !on }), cmd('다음', 'next'), cmd('이 장면 처음부터', 'replay'), cmd('이 장면 건너뛰기', 'skip')),
@@ -323,7 +335,7 @@ export async function runAdmin(root: HTMLElement, splash: HTMLElement) {
       const has = new Set(p.acts.map((a) => a.id));
       const c = inp({ type: 'number', value: '5', style: 'width:90px' });
       return [
-        h('p', {}, `${p.nickname} · ${p.gradeText} · ${p.points}포인트 · ${p.coins}코인`), h('p', { class: 'dim' }, `복구 코드 ${p.code} (휴대폰을 바꿔 들어올 때 본인에게만 알려주세요)`),
+        h('p', {}, `${p.nickname} · ${gradeLabel(p.grade, p.gradeText)} · ${p.points}포인트 · ${p.coins}코인`), h('p', { class: 'dim' }, `복구 코드 ${p.code} (휴대폰을 바꿔 들어올 때 본인에게만 알려주세요)`),
         h('h2', {}, '활동 인증'), row(...ACTIVITY_IDS.map((a) => b(`${has.has(a) ? '✓ ' : ''}${ACTIVITY_NAME(a)}`, () => (!has.has(a) || ask(`${ACTIVITY_NAME(a)} 인증을 취소할까요?`)) && run({ op: 'act', no: n, act: a, on: !has.has(a) }), has.has(a) ? 'main' : ''))),
         h('h2', {}, '코인'), row(c, b('주기', () => run({ op: 'coins', no: n, n: Math.abs(Number(c.value)) }, '코인을 줬어요')), b('빼기', () => run({ op: 'coins', no: n, n: -Math.abs(Number(c.value)) }, '코인을 뺐어요'))),
         h('h2', {}, '전시 수집품'), row(...BASE_ITEMS.map((i: ItemId) => b(`${p.items.includes(i) ? '✓ ' : ''}${ITEM_INFO[i].name}`, () => run({ op: 'item', no: n, item: i, on: !p.items.includes(i) }), p.items.includes(i) ? 'main' : ''))),
