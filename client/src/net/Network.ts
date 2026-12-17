@@ -147,11 +147,17 @@ export class Network {
   adm(req: AdmReq) {
     return this.req('adm', req) as Promise<AdmRes>;
   }
+  /** 회선이 밀려 있으면 중간 위치는 건너뜀. 멈췄다는 소식은 항상 보냄 */
+  private canSend(input: MoveInput) {
+    if (!this.socket.connected) return false;
+    const q = (this.socket.io.engine as unknown as { writeBuffer?: unknown[] }).writeBuffer?.length ?? 0;
+    return q < 6 || !input[3];
+  }
   sendMove(input: MoveInput) {
-    if (this.socket.connected) this.socket.volatile.emit('m', input);
+    if (this.canSend(input)) this.socket.emit('m', input);
   }
   sendArena(input: MoveInput) {
-    if (this.socket.connected) this.socket.volatile.emit('gi', input);
+    if (this.canSend(input)) this.socket.emit('gi', input);
   }
 
   leave() {

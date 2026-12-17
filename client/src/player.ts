@@ -149,6 +149,7 @@ export async function runPlayer(root: HTMLElement, splash: HTMLElement, forceLit
     }
     if (inPlay && !play) {
       app.closeSheet();
+      root.querySelector('.first-tip')?.remove();
       play = r!.game === 'expo' ? new Gallery(app) : new GameScreen(app);
       sfx('door');
     }

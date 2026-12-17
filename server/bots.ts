@@ -175,7 +175,8 @@ export function think(e: Engine, id: number, m: BotMem, now: number, dt: number,
     }
     case 'territory': {
       if (!me || v.phase !== 'play') return;
-      if (!m.path.length) {
+      // 도착 직전에 다음 길을 정해 멈칫하지 않게
+      if (!m.path.length || (m.path.length === 1 && Math.hypot(m.path[0].x - me.x, m.path[0].y - me.y) < 8)) {
         let best = -1;
         let bd = Infinity;
         for (let k = 0; k < 14; k++) {

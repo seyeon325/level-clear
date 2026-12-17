@@ -71,6 +71,18 @@ const bye = (bs: Bot[]) =>
   });
 
 const tests: Record<string, () => Promise<void>> = {
+  async smooth() {
+    const a = new Bot(next++);
+    await a.join();
+    let n = 0;
+    (a.sock as unknown as { on(e: string, f: () => void): void }).on('gs', () => n++);
+    await a.lv({ op: 'practice', game: 'territory' });
+    await until(() => (a.view as { phase?: string } | null)?.phase === 'play', 8000, '점령전 시작');
+    n = 0;
+    await sleep(2000);
+    ok(n >= 24, '타일이 계속 바뀌는 중에도 위치가 끊김 없이 전송됨', n);
+    bye([a]);
+  },
   async quick() {
     const bs = Array.from({ length: 4 }, () => new Bot(next++));
     for (const b of bs) await b.join();

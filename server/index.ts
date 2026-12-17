@@ -23,6 +23,7 @@ import { gatherSpot } from '../shared/map';
 import { FOOD_IDS, type AdmRes, type ChatChannel, type ClientToServerEvents, type FoodId, type JoinOk, type PlayerInfo, type ServerToClientEvents } from '../shared/protocol';
 import { LevelStore } from './LevelStore';
 import { PlazaRoom } from './rooms/PlazaRoom';
+import { backedUp } from './rooms/Room';
 import { RoomManager } from './Rooms';
 import { SessionStore, type Session } from './sessions';
 import { Show } from './Show';
@@ -252,7 +253,11 @@ setInterval(() => plaza.cleanTable(), 60_000).unref();
 const coinAt = new Map<string, number>();
 const rooms = new RoomManager({
   emitTo: hooksTo,
-  volatileTo: (id, ev, ...args) => (sockOf(id)?.volatile as unknown as { emit(e: string, ...a: unknown[]): void } | undefined)?.emit(ev, ...args),
+  // socket.io 의 volatile 은 같은 순간에 다른 메시지가 먼저 나가기만 해도 버려짐 → 정말 밀렸을 때만 건너뜀
+  volatileTo: (id, ev, ...args) => {
+    const s = sockOf(id);
+    if (s && !backedUp(s)) (s.compress(false) as unknown as { emit(e: string, ...a: unknown[]): void }).emit(ev, ...args);
+  },
   profile: (id) => {
     const p = plaza.get(id);
     return p ? { nickname: p.nickname, look: p.look, grade: p.grade, gradeText: p.gradeText } : null;

@@ -194,6 +194,17 @@ export class Room {
     }
     if (!states.length) return;
     if (full) this.io.to(this.channel).compress(false).emit('s', Date.now(), states);
-    else this.io.to(this.channel).compress(false).volatile.emit('s', Date.now(), states);
+    else {
+      const slow = [...(this.io.sockets.adapter.rooms.get(this.channel) ?? [])].filter((id) => {
+        const s = this.io.sockets.sockets.get(id);
+        return s && backedUp(s);
+      });
+      this.io.to(this.channel).except(slow).compress(false).emit('s', Date.now(), states);
+    }
   }
+}
+
+/** 이 사람에게 보낼 메시지가 실제로 밀려 있는지 (느린 회선) */
+export function backedUp(s: { conn: unknown }) {
+  return ((s.conn as { writeBuffer?: unknown[] }).writeBuffer?.length ?? 0) > 8;
 }
